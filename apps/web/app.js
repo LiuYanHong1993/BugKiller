@@ -2012,6 +2012,13 @@ async function openSession(id, title, opts) {
   state.traceSeq = 0;
   $('sessTitle').textContent = state.sessionTitle;
   postToHost({ type: 'session-title', title: state.sessionTitle });
+  // 从其他视图（设置/项目等）点开会话：恢复对话页 UI（tabs + 输入框），否则会话内容渲染了但输入框消失
+  if (state.view !== 'chat') {
+    state.view = 'chat';
+    $('tabs').style.display = 'flex';
+    $('composerWrap').style.display = 'block';
+    for (const b of document.querySelectorAll('.menu-item')) b.classList.toggle('active', b.id === 'newSession');
+  }
   // 工作区抽屉跟随对话：切换会话时自动重渲染为新会话的工作区
   const wd = $('wsDrawer');
   if (wd && wd.dataset.sid !== id) openWsDrawer(); // 异步重渲染，不阻塞切换
