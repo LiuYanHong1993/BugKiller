@@ -182,7 +182,98 @@ namespace AgentPlatform
 
             StartKernel();
             StartUpdateCheck();
+            StartModelServerWatcher();
             Application.Run(this);
+        }
+
+        // ================= 推理服务托管（llama-server 隐藏后台启动） =================
+
+        private Process _modelServer;
+        private string _modelServerPath;
+        private string _modelServerArgs;
+
+        /// <summary>后台守护：端点不通时自动隐藏拉起 llama-server（60s 轮询，无 cmd 窗口）</summary>
+        private void StartModelServerWatcher()
+        {
+            System.Threading.Thread t = new System.Threading.Thread(ModelServerLoop);
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private string ReadConfigString(string key)
+        {
+            try
+            {
+                string file = Path.Combine(_installDir, "data", "client-config.json");
+                if (!File.Exists(file)) return null;
+                string json = File.ReadAllText(file);
+                Match m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*\"([^\"]+)\"");
+                return m.Success ? m.Groups[1].Value.Replace("\\\\", "\\") : null;
+            }
+            catch { return null; }
+        }
+
+        private void ModelServerLoop()
+        {
+            // 配置：data/client-config.json 的 modelServerPath / modelServerArgs；缺省用本机常见安装位置
+            _modelServerPath = ReadConfigString("modelServerPath") ?? "D:\\AI\\llama.cpp\\llama-server.exe";
+            _modelServerArgs = ReadConfigString("modelServerArgs")
+                ?? "-m D:\\AI\\models\\Qwen3.8-27B-UD-IQ2_XXS.gguf --port 8081 --alias qwen-local";
+            string baseUrl = ReadConfigBaseUrl() ?? "http://127.0.0.1:8081/v1";
+            if (!File.Exists(_modelServerPath))
+            {
+                Log("[model] 未找到推理服务程序（" + _modelServerPath + "），托管已跳过（可在 data/client-config.json 配置 modelServerPath/modelServerArgs）");
+                return;
+            }
+            Log("[model] 推理服务托管已启动： watching " + baseUrl + "（程序 " + _modelServerPath + "）");
+            bool wasUp = false;
+            for (;;)
+            {
+                bool up = ProbeEndpoint(baseUrl);
+                if (up && !wasUp) Log("[model] 推理服务在线");
+                if (!up)
+                {
+                    bool mine = _modelServer != null && !_modelServer.HasExited;
+                    if (!mine)
+                    {
+                        try
+                        {
+                            ProcessStartInfo psi = new ProcessStartInfo();
+                            psi.FileName = _modelServerPath;
+                            psi.Arguments = _modelServerArgs;
+                            psi.UseShellExecute = false;      // 不经过 shell
+                            psi.CreateNoWindow = true;        // 无 cmd 黑框
+                            psi.WorkingDirectory = Path.GetDirectoryName(_modelServerPath);
+                            _modelServer = Process.Start(psi);
+                            Log("[model] 端点不可达 → 已后台拉起推理服务（pid=" + _modelServer.Id + "，隐藏窗口，模型加载约 1-2 分钟）");
+                        }
+                        catch (Exception ex)
+                        {
+                            Log("[model] 拉起失败：" + ex.Message);
+                        }
+                    }
+                }
+                wasUp = up;
+                System.Threading.Thread.Sleep(60000);
+            }
+        }
+
+        /// <summary>本地端点探活：不走系统代理（127.0.0.1 直连），3 秒超时</summary>
+        private static bool ProbeEndpoint(string baseUrl)
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(baseUrl.TrimEnd('/') + "/models");
+                req.UserAgent = "BugKiller-Client";
+                req.Timeout = 3000;
+                req.Proxy = null;
+                using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
+                {
+                    return true; // 任意 HTTP 响应（含 503 模型加载中）= 服务进程存活，不重复拉起
+                }
+            }
+            catch { return false; }
         }
 
         // ================= 自动更新检查 =================
