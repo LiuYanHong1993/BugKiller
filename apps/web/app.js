@@ -3589,7 +3589,7 @@ function renderSettingsPage() {
     state.updateResult = r;
     if (state.view === 'settings') { renderSettingsPage(); }
   };
-  updBody.querySelector('#updCheck').onclick = () => {
+  updCard.querySelector('#updCheck').onclick = () => {
     state.updateResult = { status: 'checking', message: '正在检查更新…' };
     renderUpdResult();
     postToHost({ type: 'check-update' });
