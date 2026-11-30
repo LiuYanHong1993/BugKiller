@@ -101,7 +101,7 @@ npm run package             # 产物：dist/agent-platform-<version>.zip
 - [x] **工作流运行器**：办公套件「工作流」Tab——JSON 编辑/运行、DAG 依赖与失败级联、实时事件流、运行历史（data/workflows/）
 - [x] **Token 用量仪表**：每日/每会话用量统计 + 上限提醒
 
-## Roadmap v0.4（计划中）
+## Roadmap v0.4（✅ 已完成，待发布 v0.4.0）
 
 下一阶段候选功能（按价值/成本排序）：
 
