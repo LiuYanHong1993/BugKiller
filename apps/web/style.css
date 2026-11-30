@@ -505,6 +505,10 @@ button.session-item {
 }
 #meta b { color: var(--text-dim); }
 
+/* 模型端点切换菜单（复用 perm-menu 样式，向上弹出） */
+.model-menu.pm-item { align-items: center; }
+.model-menu { min-width: 280px; }
+
 /* ================= 主区 ================= */
 
 #main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }

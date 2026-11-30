@@ -3155,8 +3155,56 @@ function renderSettingsPage() {
     `<div class="form-row"><label>模型名 model</label><input id="setModel" value="${esc(s.model || '')}" placeholder="qwen-local" /></div>` +
     `<div class="form-row"><label>API Key</label><input id="setKey" type="password" placeholder="本地端点可留空；仅本次运行有效，不写盘" /></div>` +
     `<div class="form-row"><label>无人值守</label><label class="switch"><input type="checkbox" id="setAuto" ${s.autoApprove ? 'checked' : ''} /><span>写操作自动放行（不再弹审批卡）</span></label></div>` +
-    `<div class="ne-foot"><button class="pbtn accent" id="setSave">保存设置</button></div>`;
+    `<div class="ne-foot"><button class="pbtn accent" id="setSave">保存设置</button></div>` +
+    `<div class="form-row" style="margin-top:10px"><label>多端点列表（输入框旁 ▾ 快速切换）</label>` +
+    `<div id="provList"></div>` +
+    `<div style="display:flex;gap:8px;margin-top:6px"><input id="provName" placeholder="名称，如 本地qwen" style="flex:1" />` +
+    `<input id="provUrl" placeholder="baseUrl" style="flex:2" /><input id="provModel" placeholder="model" style="flex:1" />` +
+    `<button class="pbtn" id="provAdd">＋ 添加</button></div>` +
+    `<div class="ne-foot"><button class="pbtn" id="provSave">保存端点列表</button></div></div>`;
   stream.appendChild(modelCard);
+  let providers = Array.isArray(s.providers) ? s.providers.slice() : [];
+  const drawProv = () => {
+    const box = body.querySelector('#provList');
+    box.innerHTML = providers.length ? '' : '<div class="pc-empty" style="padding:2px">暂无备用端点 —— 添加后可在输入框旁 ▾ 一键切换</div>';
+    providers.forEach((p, i) => {
+      const row = document.createElement('div');
+      row.className = 'prow';
+      const active = p.baseUrl === s.baseUrl && p.model === s.model;
+      row.innerHTML =
+        `<span class="prow-t">${active ? '<span style="color:#3fb950">●</span> ' : ''}${esc(p.name)}</span>` +
+        `<span class="prow-time">${esc(truncate(p.baseUrl, 34))} · ${esc(p.model)}</span>` +
+        `<span class="prow-ops">${active ? '' : `<button class="pbtn" data-use>启用</button>`}<button class="pbtn danger" data-del>删除</button></span>`;
+      box.appendChild(row);
+      const use = row.querySelector('[data-use]');
+      if (use) use.onclick = async () => {
+        try {
+          await api('/api/settings', { method: 'POST', body: JSON.stringify({ baseUrl: p.baseUrl, model: p.model }) });
+          appendNote(`🔄 已切换模型端点：${p.name}`);
+          loadState();
+          pollHealth();
+        } catch (e) { alert('切换失败：' + e.message); }
+      };
+      row.querySelector('[data-del]').onclick = () => { providers.splice(i, 1); drawProv(); };
+    });
+  };
+  drawProv();
+  body.querySelector('#provAdd').onclick = () => {
+    const name = body.querySelector('#provName').value.trim();
+    const url = body.querySelector('#provUrl').value.trim();
+    const model = body.querySelector('#provModel').value.trim();
+    if (!url || !model) { alert('baseUrl 与 model 必填'); return; }
+    providers.push({ name: name || `端点 ${providers.length + 1}`, baseUrl: url, model });
+    body.querySelector('#provName').value = body.querySelector('#provUrl').value = body.querySelector('#provModel').value = '';
+    drawProv();
+  };
+  body.querySelector('#provSave').onclick = async () => {
+    try {
+      await api('/api/settings', { method: 'POST', body: JSON.stringify({ providers }) });
+      appendNote('✅ 端点列表已保存');
+      loadState();
+    } catch (e) { alert('保存失败：' + e.message); }
+  };
 
   // MCP 连接器管理
   const mcpCard = pageCard('MCP 连接器', '增删 / 启停外部工具服务器；保存后重启客户端生效',
@@ -3706,10 +3754,42 @@ function boot() {
   $('navProjects').onclick = () => switchView('projects');
   $('navOffice').onclick = () => switchView('office');
   $('navAgents').onclick = () => switchView('agents');
-  $('modelSel').onclick = () => {
-    const m = $('meta');
-    m.style.display = m.style.display === 'none' ? 'block' : 'none';
-   };
+  $('modelSel').onclick = (e) => {
+    e.stopPropagation();
+    const old = document.querySelector('.perm-menu');
+    if (old) { old.remove(); return; }
+    const st = state.serverState || {};
+    const provs = Array.isArray(st.providers) ? st.providers : [];
+    const menu = document.createElement('div');
+    menu.className = 'perm-menu model-menu';
+    const mk = (label, sub, active, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pm-item' + (active ? ' active' : '');
+      b.innerHTML = `<span class="pm-tx"><b>${esc(label)}</b><i>${esc(sub)}</i></span>` + (active ? `<span class="pm-check">${icon('circleCheck', 14)}</span>` : '');
+      b.onclick = () => { menu.remove(); fn(); };
+      menu.appendChild(b);
+    };
+    mk(st.model || '（未设置）', `${st.baseUrl || ''} · 当前端点`, true, () => {});
+    for (const p of provs) {
+      if (p.baseUrl === st.baseUrl && p.model === st.model) continue;
+      mk(p.model, `${p.baseUrl} · ${p.name}`, false, async () => {
+        try {
+          await api('/api/settings', { method: 'POST', body: JSON.stringify({ baseUrl: p.baseUrl, model: p.model }) });
+          appendNote(`🔄 已切换模型端点：${p.name}（${p.model}）`);
+          loadState();
+          pollHealth();
+        } catch (err) { appendNote('切换失败：' + err.message, true); }
+      });
+    }
+    mk('管理端点…', '设置 → 模型接入 → 多端点列表', false, () => switchView('settings'));
+    document.body.appendChild(menu);
+    const r = e.currentTarget.getBoundingClientRect();
+    menu.style.left = Math.min(r.left, window.innerWidth - 300) + 'px';
+    menu.style.bottom = (window.innerHeight - r.top + 8) + 'px';
+    menu.style.top = 'auto';
+    setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }), 0);
+  };
   $('paramsBtn').onclick = () => toggleParamsPanel();
   // 权限级别菜单：点击徽章切换 工作区权限 ⇄ 完全权限（无人值守）
   $('permBadge').onclick = (e) => {

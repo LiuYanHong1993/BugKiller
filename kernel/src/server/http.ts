@@ -119,6 +119,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
       temperature: typeof deps.params?.temperature === 'number' ? deps.params.temperature : 0.4,
       maxTokens: typeof deps.params?.maxTokens === 'number' && deps.params.maxTokens > 0 ? deps.params.maxTokens : null,
     },
+    providers: [] as Array<{ name: string; baseUrl: string; model: string }>,
   };
   deps.provider.setVision(deps.vision ?? null);
 
@@ -198,7 +199,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
     await writeFile(
       resolve(dir, 'kernel-settings.json'),
       JSON.stringify(
-        { baseUrl: cfg.baseUrl, model: cfg.model, autoApprove: runtime.autoApprove, mode: runtime.mode, vision: runtime.vision, params: runtime.params, tokenDailyLimit: runtime.tokenDailyLimit },
+        { baseUrl: cfg.baseUrl, model: cfg.model, autoApprove: runtime.autoApprove, mode: runtime.mode, vision: runtime.vision, params: runtime.params, tokenDailyLimit: runtime.tokenDailyLimit, providers: runtime.providers },
         null,
         2,
       ),
@@ -251,6 +252,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
         return json(res, 200, {
           model: cfg.model,
           baseUrl: cfg.baseUrl,
+          providers: runtime.providers,
           mode: runtime.mode,
           autoApprove: runtime.autoApprove,
           vision: runtime.vision,
@@ -291,6 +293,17 @@ export function startServer(deps: ServerDeps): Promise<string> {
           const p = body.params as { temperature?: unknown; maxTokens?: unknown };
           if (typeof p.temperature === 'number' && p.temperature >= 0 && p.temperature <= 1) runtime.params.temperature = p.temperature;
           runtime.params.maxTokens = typeof p.maxTokens === 'number' && p.maxTokens > 0 ? p.maxTokens : null;
+        }
+        // 多端点列表：[{name, baseUrl, model}] —— 覆盖式保存；切换端点用 baseUrl+model 字段
+        if (Array.isArray(body?.providers)) {
+          runtime.providers = (body.providers as unknown[])
+            .map((p) => p as { name?: unknown; baseUrl?: unknown; model?: unknown })
+            .filter((p) => p && typeof p.baseUrl === 'string' && p.baseUrl.trim() && typeof p.model === 'string' && p.model.trim())
+            .map((p, i) => ({
+              name: typeof p.name === 'string' && p.name.trim() ? p.name.trim() : `端点 ${i + 1}`,
+              baseUrl: String(p.baseUrl).trim(),
+              model: String(p.model).trim(),
+            }));
         }
         // 视觉端点（多模态）：{baseUrl, model}；清空 baseUrl 即关闭
         if (body?.vision && typeof body.vision === 'object') {
