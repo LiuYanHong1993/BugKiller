@@ -27,6 +27,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile, appendFile } from 'node:
 import { dirname } from 'node:path';
 import { JobStore, type Job } from './jobs.ts';
 import { KnowledgeBase, setKb } from './kb.ts';
+import { SkillStore } from './skills.ts';
 
 export interface ServerDeps {
   workspaceRoot: string;
@@ -130,6 +131,11 @@ export function startServer(deps: ServerDeps): Promise<string> {
   const kb = new KnowledgeBase(deps.workspaceRoot);
   setKb(kb);
   if (kb.list().length) deps.log(`[kb] 知识库已加载：${kb.list().length} 个文档`);
+
+  // ---- 技能包 ----
+  const skills = new SkillStore(deps.workspaceRoot);
+  const activeSkills = skills.list().filter((s) => s.enabled).length;
+  if (activeSkills) deps.log(`[skills] 已启用技能：${activeSkills} 个`);
 
   /** 解析知识库导入路径：绝对路径或工作区相对路径（复用会话工作区守卫的宽松版：仅禁敏感目录） */
   function resolveKbPath(raw: string): string {
@@ -294,6 +300,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
           model: cfg.model,
           baseUrl: cfg.baseUrl,
           providers: runtime.providers,
+          skills: skills.list().filter((s) => s.enabled).map((s) => s.name),
           mode: runtime.mode,
           autoApprove: runtime.autoApprove,
           vision: runtime.vision,
@@ -475,6 +482,8 @@ export function startServer(deps: ServerDeps): Promise<string> {
               sessionId,
               signal: ac.signal,
               maxHistoryMessages: 40,
+              extraSystem: skills.activePrompt() || undefined,
+              toolWhitelist: skills.activeWhitelist(),
               temperature: runtime.params.temperature,
               planMode: body?.planMode === true,
               maxTokens: typeof runtime.params.maxTokens === 'number' && runtime.params.maxTokens > 0 ? runtime.params.maxTokens : undefined,
@@ -812,6 +821,30 @@ export function startServer(deps: ServerDeps): Promise<string> {
         } catch { /* 无事件 */ }
         try { result = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8')); } catch { /* 无结果 */ }
         return json(res, 200, { events, result });
+      }
+
+      // ---- 技能包管理 ----
+      if (pathname === '/api/skills' && req.method === 'GET') {
+        return json(res, 200, { skills: skills.list(), activePrompt: skills.activePrompt(), whitelist: skills.activeWhitelist() });
+      }
+      if (pathname === '/api/skills' && req.method === 'POST') {
+        const body = await readJson(req);
+        try {
+          // body.path 提供时 = 从技能包文件导入；否则按字段直建
+          const skill = typeof body?.path === 'string' && body.path.trim() ? skills.importFile(resolveKbPath(String(body.path))) : skills.add(body);
+          return json(res, 200, { ok: true, skill });
+        } catch (e) {
+          return json(res, 400, { error: (e as Error).message });
+        }
+      }
+      m = pathname.match(/^\/api\/skills\/([A-Za-z0-9-]+)$/);
+      if (m && req.method === 'DELETE') {
+        return json(res, 200, { ok: skills.remove(m[1]!) });
+      }
+      m = pathname.match(/^\/api\/skills\/([A-Za-z0-9-]+)\/(enable|disable)$/);
+      if (m) {
+        const s = skills.setEnabled(m[1]!, m[2] === 'enable');
+        return s ? json(res, 200, { ok: true, skill: s }) : json(res, 404, { error: '技能不存在' });
       }
 
       // ---- 知识库（RAG）管理 ----
@@ -1240,6 +1273,8 @@ export function startServer(deps: ServerDeps): Promise<string> {
         ctx: turnCtx,
         sessionId,
         maxHistoryMessages: 40,
+        extraSystem: skills.activePrompt() || undefined,
+        toolWhitelist: skills.activeWhitelist(),
       });
       json(res, 200, { reply, rounds });
       void autoTitle(sessionId, text, reply); // 首轮成功后自动生成标题（后台执行）

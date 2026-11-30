@@ -3476,6 +3476,55 @@ function renderSettingsPage() {
     } catch (e) { alert('导入失败：' + e.message); }
   };
 
+  // ---- 技能包 ----
+  const skCard = pageCard('技能包', '技能 = 追加系统提示 + 工具白名单；启用即对全部新回合生效',
+    '<button class="pbtn accent" id="skImport">导入技能包文件</button><button class="pbtn" id="skNew">＋ 手动创建</button>');
+  stream.appendChild(skCard);
+  const skBody = skCard.querySelector('.pc-body');
+  const drawSkills = async () => {
+    skBody.innerHTML = '<div class="pc-empty">读取中…</div>';
+    let data;
+    try { data = await api('/api/skills'); } catch (e) { skBody.innerHTML = `<div class="pc-empty">读取失败：${esc(e.message)}</div>`; return; }
+    const skills = data.skills || [];
+    skBody.innerHTML = `<div class="pc-empty" style="padding:2px">启用中：${skills.filter((s) => s.enabled).length} 个${data.whitelist ? ` · 工具白名单：${esc(data.whitelist.join(', '))}` : ' · 工具不限制'}</div>`;
+    for (const s of skills) {
+      const row = document.createElement('div');
+      row.className = 'prow';
+      row.innerHTML =
+        `<span class="prow-t">${esc(s.name)}${s.builtin ? ' <span class="dim">（内置）</span>' : ''}${s.tools ? ` <span class="dim">〔工具×${s.tools.length}〕</span>` : ''}</span>` +
+        `<span class="prow-time">${esc(truncate(s.desc || s.prompt, 56))}</span>` +
+        `<span class="prow-ops"><label class="switch"><input type="checkbox" data-en ${s.enabled ? 'checked' : ''} /><span>${s.enabled ? '启用' : '停用'}</span></label>` +
+        `${s.builtin ? '' : '<button class="pbtn danger" data-del>删除</button>'}</span>`;
+      skBody.appendChild(row);
+      row.querySelector('[data-en]').onchange = (e) => api(`/api/skills/${s.id}/${e.target.checked ? 'enable' : 'disable'}`, { method: 'POST' }).then(() => { appendNote(`${e.target.checked ? '🧩 已启用技能' : '🧩 已停用技能'}「${s.name}」`); drawSkills(); }).catch(() => {});
+      const del = row.querySelector('[data-del]');
+      if (del) del.onclick = () => api(`/api/skills/${s.id}`, { method: 'DELETE' }).then(drawSkills).catch(() => {});
+    }
+  };
+  drawSkills();
+  skCard.querySelector('#skImport').onclick = async () => {
+    const p = prompt('技能包 JSON 文件路径（{name, desc, prompt, tools?}）：');
+    if (!p || !p.trim()) return;
+    try {
+      const r = await api('/api/skills', { method: 'POST', body: JSON.stringify({ path: p.trim() }) });
+      appendNote(`🧩 技能「${r.skill.name}」已导入（默认停用，请开启）`);
+      drawSkills();
+    } catch (e) { alert('导入失败：' + e.message); }
+  };
+  skCard.querySelector('#skNew').onclick = async () => {
+    const name = prompt('技能名称：');
+    if (!name || !name.trim()) return;
+    const desc = prompt('一句话描述（可选）：') || '';
+    const promptTxt = prompt('追加给 agent 的系统提示：');
+    if (!promptTxt || !promptTxt.trim()) return;
+    const tools = prompt('工具白名单（逗号分隔，留空 = 不限制）：', '') || '';
+    try {
+      await api('/api/skills', { method: 'POST', body: JSON.stringify({ name: name.trim(), desc: desc.trim(), prompt: promptTxt.trim(), tools: tools.trim() ? tools.split(',').map((x) => x.trim()).filter(Boolean) : null }) });
+      appendNote(`🧩 技能「${name.trim()}」已创建`);
+      drawSkills();
+    } catch (e) { alert('创建失败：' + e.message); }
+  };
+
   const jobCard = pageCard('定时任务', '一次性 / 每天定时触发会话回合（后台静默执行，完成后通知）',
     '<button class="pbtn accent" id="jobAdd">＋ 新建任务</button>');
   stream.appendChild(jobCard);

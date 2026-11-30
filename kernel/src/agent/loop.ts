@@ -8,6 +8,13 @@ import type { ToolContext } from '../tools/types.ts';
 import type { SessionStore } from '../sessions/store.ts';
 import { buildSystemPrompt } from './system-prompt.ts';
 
+/** 技能白名单过滤：无白名单返回全部工具规格 */
+function filterSpecs(registry: ToolRegistry, whitelist?: string[] | null): ReturnType<ToolRegistry['toSpecs']> {
+  const specs = registry.toSpecs();
+  if (!whitelist || !whitelist.length) return specs;
+  return specs.filter((s) => whitelist.includes(s.function.name));
+}
+
 export interface LoopDeps {
   provider: OpenAiCompatibleProvider;
   registry: ToolRegistry;
@@ -18,6 +25,10 @@ export interface LoopDeps {
   maxToolRounds?: number;
   /** 上下文压缩阈值（消息条数，默认 40；超过即摘要化早期历史） */
   maxHistoryMessages?: number;
+  /** 技能包：追加到系统提示的补充指令（启用技能的 prompt 拼接） */
+  extraSystem?: string;
+  /** 技能包工具白名单：提供时回合只暴露名单内的工具 */
+  toolWhitelist?: string[] | null;
 }
 
 export interface TurnResult {
@@ -43,7 +54,7 @@ export async function runTurn(
   await record('user', { text: userText });
 
   const messages: ChatMessage[] = [
-    { role: 'system', content: buildSystemPrompt(ctx.workspaceRoot, registry.names()) },
+    { role: 'system', content: buildSystemPrompt(ctx.workspaceRoot, registry.names()) + (deps.extraSystem ? `\n\n${deps.extraSystem}` : '') },
     ...history,
   ];
   // 双写：messages 发给模型（含 system），history 是调用方持有的跨轮记忆
@@ -61,7 +72,7 @@ export async function runTurn(
       return { reply: note, rounds: maxRounds };
     }
 
-    const res = await provider.chat({ messages, tools: registry.toSpecs() });
+    const res = await provider.chat({ messages, tools: filterSpecs(registry, deps.toolWhitelist) });
     const msg = res.choices[0]?.message;
     if (!msg) throw new Error('模型响应缺少 choices[0].message');
 
@@ -208,6 +219,7 @@ export async function runTurnStream(
       role: 'system',
       content:
         buildSystemPrompt(ctx.workspaceRoot, registry.names()) +
+        (deps.extraSystem ? `\n\n${deps.extraSystem}` : '') +
         (planMode
           ? '\n\n[计划模式] 当前为计划模式：请只输出完成该任务的简要执行计划（编号步骤列表，说明每一步用什么能力），不要调用任何工具、不要执行任何操作。等待用户确认后再执行。'
           : ''),
@@ -235,7 +247,7 @@ export async function runTurnStream(
       res = await provider.chatStream(
         {
           messages,
-          ...(planMode ? {} : { tools: registry.toSpecs() }),
+          ...(planMode ? {} : { tools: filterSpecs(registry, deps.toolWhitelist) }),
           maxTokens: deps.maxTokens,
           temperature: deps.temperature,
         },
