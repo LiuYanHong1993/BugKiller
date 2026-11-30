@@ -25,6 +25,7 @@ import { loadSandboxPolicy } from '../sandbox/policy.ts';
 import { loadTodos } from '../tools/todo.ts';
 import { mkdir, readdir, readFile, rm, stat, writeFile, appendFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { JobStore, type Job } from './jobs.ts';
 
 export interface ServerDeps {
   workspaceRoot: string;
@@ -59,6 +60,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
   const histories = new Map<string, ChatMessage[]>();
   const aborts = new Map<string, AbortController>(); // sessionId -> 进行中回合的中止器
   const allowlist = new Map<string, Set<string>>(); // sessionId -> 已记忆放行的工具（审批记忆）
+  let jobs: JobStore | null = null; // 定时任务（listen 后初始化）
   const sandboxPolicy = loadSandboxPolicy(resolve(deps.workspaceRoot, 'policy'));
     const sandboxes = new Map<string, SandboxSession>();
 
@@ -215,6 +217,30 @@ export function startServer(deps: ServerDeps): Promise<string> {
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
       const port = typeof addr === 'object' && addr ? addr.port : 0;
+      // 定时任务调度：到期自调用 /turns（复用整条回合管线）
+      jobs = new JobStore({
+        workspaceRoot: deps.workspaceRoot,
+        log: deps.log,
+        runTurn: async (job) => {
+          let sid = job.sessionMode === 'new' ? '' : job.sessionMode;
+          if (!sid) {
+            const r = await fetch(`http://127.0.0.1:${port}/api/sessions`, {
+              method: 'POST',
+              headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+              body: JSON.stringify({ title: `⏰ ${job.name}` }),
+            });
+            sid = ((await r.json()) as { id: string }).id;
+          }
+          const r2 = await fetch(`http://127.0.0.1:${port}/api/sessions/${sid}/turns`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ text: job.prompt }),
+          });
+          if (!r2.ok && r2.status !== 200) throw new Error(`回合派发失败 HTTP ${r2.status}`);
+          return sid;
+        },
+      });
+      jobs.start();
       resolveReady(`http://127.0.0.1:${port}/?token=${token}`);
     });
   });
@@ -771,6 +797,34 @@ export function startServer(deps: ServerDeps): Promise<string> {
         } catch { /* 无事件 */ }
         try { result = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8')); } catch { /* 无结果 */ }
         return json(res, 200, { events, result });
+      }
+
+      // ---- 定时任务管理 ----
+      if (pathname === '/api/jobs' && req.method === 'GET') {
+        if (!jobs) return json(res, 503, { error: '调度器未就绪' });
+        return json(res, 200, { jobs: jobs.list() });
+      }
+      if (pathname === '/api/jobs' && req.method === 'POST') {
+        if (!jobs) return json(res, 503, { error: '调度器未就绪' });
+        const body = await readJson(req);
+        const job = jobs.add(body as Partial<Job>);
+        return json(res, 200, { ok: true, job });
+      }
+      m = pathname.match(/^\/api\/jobs\/([A-Za-z0-9-]+)$/);
+      if (m && req.method === 'DELETE') {
+        if (!jobs) return json(res, 503, { error: '调度器未就绪' });
+        return json(res, 200, { ok: jobs.remove(m[1]!) });
+      }
+      m = pathname.match(/^\/api\/jobs\/([A-Za-z0-9-]+)\/(enable|disable|run)$/);
+      if (m) {
+        if (!jobs) return json(res, 503, { error: '调度器未就绪' });
+        const [, id, op] = m;
+        if (op === 'run') {
+          const ok = await jobs.runNow(id!);
+          return ok ? json(res, 200, { ok: true }) : json(res, 404, { error: '任务不存在' });
+        }
+        const job = jobs.setEnabled(id!, op === 'enable');
+        return job ? json(res, 200, { ok: true, job }) : json(res, 404, { error: '任务不存在' });
       }
 
       // ---- Token 用量仪表（按日聚合所有会话的 usage 事件） ----

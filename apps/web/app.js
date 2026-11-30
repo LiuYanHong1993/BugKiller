@@ -3428,6 +3428,74 @@ function renderSettingsPage() {
     postToHost({ type: 'check-update' });
   };
 
+  // ---- 定时任务 ----
+  const jobCard = pageCard('定时任务', '一次性 / 每天定时触发会话回合（后台静默执行，完成后通知）',
+    '<button class="pbtn accent" id="jobAdd">＋ 新建任务</button>');
+  stream.appendChild(jobCard);
+  const jobBody = jobCard.querySelector('.pc-body');
+  const drawJobs = async () => {
+    jobBody.innerHTML = '<div class="pc-empty">读取中…</div>';
+    let jobs = [];
+    try { jobs = (await api('/api/jobs')).jobs || []; } catch (e) { jobBody.innerHTML = `<div class="pc-empty">读取失败：${esc(e.message)}</div>`; return; }
+    jobBody.innerHTML = jobs.length ? '' : '<div class="pc-empty">暂无定时任务 —— 点右上「＋ 新建任务」</div>';
+    for (const j of jobs) {
+      const row = document.createElement('div');
+      row.className = 'prow';
+      const sched = j.type === 'daily' ? `每天 ${j.time || '09:00'}` : `一次性 ${j.at || ''}`;
+      const last = j.lastRun ? `${j.lastStatus === 'fail' ? '❌' : '✅'} ${new Date(j.lastRun).toLocaleString()}` : '未运行';
+      row.innerHTML =
+        `<span class="prow-t">${j.enabled ? '' : '<span class="dim">（停用）</span>'}${esc(j.name)} <span class="dim">${esc(sched)}</span></span>` +
+        `<span class="prow-time">${esc(truncate(j.prompt, 40))}<br/><span class="dim">${esc(last)}${j.lastError ? ' · ' + esc(truncate(j.lastError, 40)) : ''}</span></span>` +
+        `<span class="prow-ops"><label class="switch"><input type="checkbox" data-en ${j.enabled ? 'checked' : ''} /><span>${j.enabled ? '启用' : '停用'}</span></label>` +
+        `<button class="pbtn" data-run>运行</button><button class="pbtn danger" data-del>删除</button></span>`;
+      jobBody.appendChild(row);
+      row.querySelector('[data-en]').onchange = (e) => api(`/api/jobs/${j.id}/${e.target.checked ? 'enable' : 'disable'}`, { method: 'POST' }).then(drawJobs).catch(() => {});
+      row.querySelector('[data-run]').onclick = () => api(`/api/jobs/${j.id}/run`, { method: 'POST' }).then(() => appendNote(`⏰ 任务「${j.name}」已派发执行`)).catch((er) => alert(er.message));
+      row.querySelector('[data-del]').onclick = () => api(`/api/jobs/${j.id}`, { method: 'DELETE' }).then(drawJobs).catch(() => {});
+    }
+  };
+  drawJobs();
+  jobCard.querySelector('#jobAdd').onclick = () => {
+    if (jobBody.querySelector('#jobForm')) return;
+    const form = document.createElement('div');
+    form.id = 'jobForm';
+    form.className = 'log-panel';
+    form.style.padding = '10px';
+    form.innerHTML =
+      `<div class="form-row"><label>任务名称</label><input id="jbName" placeholder="如 每日站会摘要" /></div>` +
+      `<div class="form-row"><label>类型</label><select id="jbType"><option value="once">一次性（指定时间）</option><option value="daily">每天（指定时刻）</option></select></div>` +
+      `<div class="form-row" id="jbAtRow"><label>执行时间</label><input id="jbAt" type="datetime-local" /></div>` +
+      `<div class="form-row" id="jbTimeRow" style="display:none"><label>每天时刻</label><input id="jbTime" type="time" value="09:00" /></div>` +
+      `<div class="form-row"><label>发送给 agent 的提示词</label><textarea id="jbPrompt" rows="3" placeholder="如：总结工作区里今天的改动，输出要点列表"></textarea></div>` +
+      `<div class="ne-foot" style="display:flex;gap:8px"><button class="pbtn accent" id="jbSave">创建</button><button class="pbtn" id="jbCancel">取消</button></div>`;
+    jobBody.insertBefore(form, jobBody.firstChild);
+    form.querySelector('#jbType').onchange = (e) => {
+      form.querySelector('#jbAtRow').style.display = e.target.value === 'once' ? '' : 'none';
+      form.querySelector('#jbTimeRow').style.display = e.target.value === 'daily' ? '' : 'none';
+    };
+    form.querySelector('#jbCancel').onclick = () => form.remove();
+    form.querySelector('#jbSave').onclick = async () => {
+      const name = form.querySelector('#jbName').value.trim();
+      const prompt = form.querySelector('#jbPrompt').value.trim();
+      if (!name || !prompt) { alert('名称与提示词必填'); return; }
+      const type = form.querySelector('#jbType').value;
+      const body = { name, prompt, type };
+      if (type === 'once') {
+        const at = form.querySelector('#jbAt').value;
+        if (!at) { alert('请选择执行时间'); return; }
+        body.at = at.replace('T', ' ');
+      } else {
+        body.time = form.querySelector('#jbTime').value || '09:00';
+      }
+      try {
+        await api('/api/jobs', { method: 'POST', body: JSON.stringify(body) });
+        form.remove();
+        appendNote(`⏰ 定时任务「${name}」已创建`);
+        drawJobs();
+      } catch (e) { alert('创建失败：' + e.message); }
+    };
+  };
+
   const logCard = pageCard('内核日志', '实时查看内核运行日志（最近 400 行）',
     '<button class="pbtn accent" id="logOpen">打开日志查看器</button>');
   stream.appendChild(logCard);
