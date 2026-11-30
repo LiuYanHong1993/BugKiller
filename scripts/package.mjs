@@ -107,6 +107,16 @@ for (const c of cscCandidates) {
   if (existsSync(c)) { csc = c; break; }
 }
 if (csc) {
+  // 防御：client.cs 必须带 BOM（UTF-8/UTF-16 均可）—— 无 BOM 时 csc 按 GBK 解析，
+  // 中文字符串会吞引号静默破坏代码（编译可能仍成功但功能缺失）
+  const csPath = join(repoRoot, 'client', 'client.cs');
+  const csHead = readFileSync(csPath).subarray(0, 3);
+  const hasBom = (csHead[0] === 0xef && csHead[1] === 0xbb && csHead[2] === 0xbf) || (csHead[0] === 0xff && csHead[1] === 0xfe);
+  if (!hasBom) {
+    const csText = readFileSync(csPath, 'utf8');
+    writeFileSync(csPath, '\uFEFF' + csText, 'utf8');
+    console.log('[package] client.cs 缺少 BOM → 已自动补 UTF-8 BOM（否则 csc 按 GBK 解析会静默破坏中文代码）');
+  }
   const wv2Dir = join(repoRoot, 'client', 'webview2');
   const hasWv2 = existsSync(join(wv2Dir, 'Microsoft.Web.WebView2.WinForms.dll'));
   const csArgs = [
