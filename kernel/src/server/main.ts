@@ -3,6 +3,7 @@
 import { resolve } from 'node:path';
 import { cwd } from 'node:process';
 import { readFileSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import { loadCatalog, resolvePreset, type ModelPreset } from '../llm/catalog.ts';
 import { OpenAiCompatibleProvider } from '../llm/provider.ts';
 import { createDefaultRegistry } from '../tools/index.ts';
@@ -43,7 +44,7 @@ async function main(): Promise<void> {
 
   // 配置层叠：catalog（含 env 覆盖）→ data/kernel-settings.json（设置页持久层，最后生效）
   // 注意：apiKey 永不进该文件（零落盘原则），仅经 IPC/API 进内存
-  let settings: { baseUrl?: string; model?: string; autoApprove?: boolean; vision?: { baseUrl?: string; model?: string }; params?: { temperature?: number; maxTokens?: number }; tokenDailyLimit?: number } = {};
+  let settings: { baseUrl?: string; model?: string; autoApprove?: boolean; vision?: { baseUrl?: string; model?: string }; params?: { temperature?: number; maxTokens?: number }; tokenDailyLimit?: number; providers?: unknown[]; remote?: boolean } = {};
   try {
     settings = JSON.parse(readFileSync(resolve(workspaceRoot, 'data', 'kernel-settings.json'), 'utf8'));
   } catch {
@@ -111,6 +112,7 @@ async function main(): Promise<void> {
     vision: visionPreset,
     params: settings.params ?? null,
     tokenDailyLimit: typeof settings.tokenDailyLimit === 'number' ? settings.tokenDailyLimit : null,
+    bindHost: settings.remote === true ? '0.0.0.0' : '127.0.0.1',
     log: (l) => console.log(l),
   });
 
@@ -121,6 +123,19 @@ async function main(): Promise<void> {
   console.log(`工具 ${registry.names().join(', ')}`);
   console.log(`MCP：${mcpSummary}`);
   console.log(`\n打开：${url}`);
+  if (settings.remote === true) {
+    // 局域网远程访问：枚举本机内网 IPv4，打印带令牌的完整地址（手机/平板浏览器直接访问）
+    const lans: string[] = [];
+    for (const nets of Object.values(networkInterfaces())) {
+      for (const ni of nets ?? []) {
+        if (ni.family === 'IPv4' && !ni.internal && !ni.address.startsWith('169.254.')) lans.push(ni.address);
+      }
+    }
+    const token = url.split('token=')[1] ?? '';
+    for (const ip of lans) console.log(`局域网访问：http://${ip}:${url.match(/:(\d+)\//)?.[1] ?? ''}/?token=${token}`);
+    if (!lans.length) console.log('（未检测到局域网网卡地址）');
+    console.log('（令牌即唯一凭证 —— 仅在可信网络开启局域网访问）');
+  }
   console.log('（令牌仅此一次打印；Ctrl+C 停止）');
 }
 

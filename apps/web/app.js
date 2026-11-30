@@ -3668,6 +3668,20 @@ function renderSettingsPage() {
     } catch (e) { alert('创建失败：' + e.message); }
   };
 
+  // ---- 局域网远程访问 ----
+  const rmCard = pageCard('局域网远程访问', '开启后内核绑定 0.0.0.0，同一 Wi-Fi 下的手机/平板可用带令牌地址访问（令牌即唯一凭证，仅限可信网络）');
+  const rmBody = rmCard.querySelector('.pc-body');
+  rmBody.innerHTML =
+    `<div class="form-row"><label class="switch"><input type="checkbox" id="rmToggle" ${s.remote ? 'checked' : ''} /><span>允许局域网设备访问本机内核（保存后需重启客户端生效）</span></label></div>` +
+    `<div class="pc-empty" style="padding:2px">重启后内核日志会打印形如 http://192.168.x.x:端口/?token=… 的局域网地址；安全模型与本机访问完全一致（随机令牌 + Bearer 鉴权）</div>`;
+  stream.appendChild(rmCard);
+  rmBody.querySelector('#rmToggle').onchange = async (e) => {
+    try {
+      await api('/api/settings', { method: 'POST', body: JSON.stringify({ remote: e.target.checked }) });
+      appendNote(e.target.checked ? '📡 局域网访问已开启 —— 重启客户端后生效' : '📡 局域网访问已关闭 —— 重启客户端后生效');
+    } catch (err) { alert('保存失败：' + err.message); e.target.checked = !e.target.checked; }
+  };
+
   const jobCard = pageCard('定时任务', '一次性 / 每天定时触发会话回合（后台静默执行，完成后通知）',
     '<button class="pbtn accent" id="jobAdd">＋ 新建任务</button>');
   stream.appendChild(jobCard);

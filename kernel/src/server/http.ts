@@ -44,6 +44,8 @@ export interface ServerDeps {
   params?: { temperature?: number; maxTokens?: number } | null;
   /** 每日 Token 上限（用量仪表提醒用；null = 不限制） */
   tokenDailyLimit?: number | null;
+  /** 监听地址：'127.0.0.1'（默认，仅本机）或 '0.0.0.0'（局域网远程访问，token 仍为唯一凭证） */
+  bindHost?: string;
   log: (line: string) => void;
 }
 
@@ -124,6 +126,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
       maxTokens: typeof deps.params?.maxTokens === 'number' && deps.params.maxTokens > 0 ? deps.params.maxTokens : null,
     },
     providers: [] as Array<{ name: string; baseUrl: string; model: string }>,
+    remote: false,
   };
   deps.provider.setVision(deps.vision ?? null);
 
@@ -222,7 +225,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
     await writeFile(
       resolve(dir, 'kernel-settings.json'),
       JSON.stringify(
-        { baseUrl: cfg.baseUrl, model: cfg.model, autoApprove: runtime.autoApprove, mode: runtime.mode, vision: runtime.vision, params: runtime.params, tokenDailyLimit: runtime.tokenDailyLimit, providers: runtime.providers },
+        { baseUrl: cfg.baseUrl, model: cfg.model, autoApprove: runtime.autoApprove, mode: runtime.mode, vision: runtime.vision, params: runtime.params, tokenDailyLimit: runtime.tokenDailyLimit, providers: runtime.providers, remote: runtime.remote },
         null,
         2,
       ),
@@ -235,7 +238,8 @@ export function startServer(deps: ServerDeps): Promise<string> {
   });
 
   return new Promise((resolveReady) => {
-    server.listen(0, '127.0.0.1', () => {
+    const bindHost = deps.bindHost || '127.0.0.1';
+    server.listen(0, bindHost, () => {
       const addr = server.address();
       const port = typeof addr === 'object' && addr ? addr.port : 0;
       // 定时任务调度：到期自调用 /turns（复用整条回合管线）
@@ -300,6 +304,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
           model: cfg.model,
           baseUrl: cfg.baseUrl,
           providers: runtime.providers,
+          remote: runtime.remote,
           skills: skills.list().filter((s) => s.enabled).map((s) => s.name),
           mode: runtime.mode,
           autoApprove: runtime.autoApprove,
@@ -343,8 +348,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
           runtime.params.maxTokens = typeof p.maxTokens === 'number' && p.maxTokens > 0 ? p.maxTokens : null;
         }
         // 多端点列表：[{name, baseUrl, model}] —— 覆盖式保存；切换端点用 baseUrl+model 字段
-        if (Array.isArray(body?.providers)) {
-          runtime.providers = (body.providers as unknown[])
+        if (Array.isArray(body?.providers)) {          runtime.providers = (body.providers as unknown[])
             .map((p) => p as { name?: unknown; baseUrl?: unknown; model?: unknown })
             .filter((p) => p && typeof p.baseUrl === 'string' && p.baseUrl.trim() && typeof p.model === 'string' && p.model.trim())
             .map((p, i) => ({
@@ -370,6 +374,8 @@ export function startServer(deps: ServerDeps): Promise<string> {
             runtime.vision = null;
           }
         }
+        // 局域网远程访问开关（重启内核后生效：绑定 0.0.0.0；token 仍为唯一凭证）
+        if (typeof body?.remote === 'boolean') runtime.remote = body.remote;
         // 持久化（apiKey 除外 —— 零落盘）
         await persistSettings().catch(() => {});
         void probeModel(); // 端点/模型可能变了 → 立即重探
