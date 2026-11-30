@@ -462,9 +462,7 @@ namespace AgentPlatform
                     {
                         try
                         {
-                            DialogResult dr = MessageBox.Show(_form,
-                                "新版本 " + tag + " 已下载并验签通过。\n\n立即重启并安装？（会话与设置数据会保留）",
-                                "BugKiller 更新", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+                            DialogResult dr = UpdateDialog.Show(tag);
                             if (dr != DialogResult.OK) { Log("[update] 用户取消安装"); PushUpdateResult("cancelled", tag, "已取消安装"); return; }
                             ApplyUpdate(root);
                         }
@@ -972,6 +970,81 @@ namespace AgentPlatform
                 toast.Show();
             }
             catch { }
+        }
+    }
+
+    /// <summary>深色主题更新确认框（替代系统 MessageBox 的浅蓝样式，与主界面同色系）</summary>
+    internal static class UpdateDialog
+    {
+        internal static DialogResult Show(string tag)
+        {
+            Form f = new Form();
+            f.Text = "BugKiller 更新";
+            f.FormBorderStyle = FormBorderStyle.None;
+            f.StartPosition = FormStartPosition.CenterScreen;
+            f.Size = new Size(420, 210);
+            f.BackColor = Color.FromArgb(20, 21, 24);
+            f.TopMost = true;
+            Program.ApplyDarkTitlebar(f);
+
+            Label title = new Label();
+            title.Text = "发现新版本 " + tag;
+            title.ForeColor = Color.FromArgb(230, 233, 240);
+            title.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+            title.Location = new Point(24, 20);
+            title.AutoSize = true;
+            f.Controls.Add(title);
+
+            Label body = new Label();
+            body.Text = "新版本已下载并通过 Ed25519 验签。\n立即重启并安装？（会话与设置数据会保留）";
+            body.ForeColor = Color.FromArgb(200, 204, 212);
+            body.Font = new Font("Segoe UI", 9.5f);
+            body.Location = new Point(24, 56);
+            body.Size = new Size(372, 60);
+            f.Controls.Add(body);
+
+            Button ok = new Button();
+            ok.Text = "立即安装";
+            ok.FlatStyle = FlatStyle.Flat;
+            ok.FlatAppearance.BorderSize = 0;
+            ok.BackColor = Color.FromArgb(79, 142, 247);
+            ok.ForeColor = Color.White;
+            ok.Font = new Font("Segoe UI", 9.5f);
+            ok.Size = new Size(120, 34);
+            ok.Location = new Point(158, 150);
+            ok.Cursor = Cursors.Hand;
+            f.Controls.Add(ok);
+
+            Button cancel = new Button();
+            cancel.Text = "稍后再说";
+            cancel.FlatStyle = FlatStyle.Flat;
+            cancel.FlatAppearance.BorderColor = Color.FromArgb(60, 64, 72);
+            cancel.BackColor = Color.FromArgb(28, 30, 34);
+            cancel.ForeColor = Color.FromArgb(200, 204, 212);
+            cancel.Font = new Font("Segoe UI", 9.5f);
+            cancel.Size = new Size(120, 34);
+            cancel.Location = new Point(288, 150);
+            cancel.Cursor = Cursors.Hand;
+            cancel.MouseEnter += delegate { cancel.BackColor = Color.FromArgb(38, 40, 46); };
+            cancel.MouseLeave += delegate { cancel.BackColor = Color.FromArgb(28, 30, 34); };
+            f.Controls.Add(cancel);
+
+            DialogResult result = DialogResult.Cancel;
+            ok.Click += delegate { result = DialogResult.OK; f.Close(); };
+            cancel.Click += delegate { result = DialogResult.Cancel; f.Close(); };
+
+            // 无边框窗口：标题区域拖动
+            bool dragging = false; Point dragStart = Point.Empty;
+            title.MouseDown += delegate(object s, MouseEventArgs e) { dragging = true; dragStart = e.Location; };
+            title.MouseMove += delegate(object s, MouseEventArgs e)
+            {
+                if (dragging) { Point p = f.PointToScreen(e.Location); f.Location = new Point(p.X - dragStart.X, p.Y - dragStart.Y); }
+            };
+            title.MouseUp += delegate { dragging = false; };
+
+            f.ShowDialog();
+            f.Dispose();
+            return result;
         }
     }
 
