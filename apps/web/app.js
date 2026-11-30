@@ -284,10 +284,46 @@ function updatePlan() {
   if (state.sending) el.textContent = `任务进行中 · ${state.stats.steps} 步 · ${state.stats.rounds} 轮`;
   else el.textContent = '就绪 · 等待任务';
 }
+let connOn = true;
 function setConn(on) {
-  const sb = $('sbInfo');
-  if (sb) sb.textContent = on === false ? '内核未连接' : 'BugKiller v0.2.0 · 本地内核';
+  connOn = on !== false;
+  renderStatus();
 }
+// ---- 模型健康监控（状态栏指示灯 + 断连提醒）----
+let lastHealth = null;
+let healthNotified = false;
+function renderStatus() {
+  const sb = $('sbInfo');
+  if (!sb) return;
+  const dot = lastHealth
+    ? lastHealth.ok === false
+      ? '<span style="color:#f85149">●</span> '
+      : '<span style="color:#3fb950">●</span> '
+    : '';
+  sb.innerHTML = dot + `BugKiller v0.3.1 · ${connOn ? '本地内核' : '内核未连接'}`;
+  if (lastHealth) {
+    sb.title =
+      `模型 ${lastHealth.model} @ ${lastHealth.baseUrl}\n` +
+      (lastHealth.ok === false ? `不可用：${lastHealth.lastError}` : `正常 · ${lastHealth.latencyMs}ms`);
+  }
+}
+async function pollHealth() {
+  try {
+    const h = await api('/api/health/model');
+    lastHealth = { ok: h.ok, latencyMs: h.latencyMs, lastError: h.lastError, model: h.name, baseUrl: h.baseUrl };
+    if (lastHealth.ok === false && !healthNotified) {
+      healthNotified = true;
+      appendNote(`⚠ 模型端点不可用：${lastHealth.baseUrl}（${lastHealth.lastError}）—— 请检查本地推理服务是否在运行`, true);
+    } else if (lastHealth.ok === true && healthNotified) {
+      healthNotified = false;
+      appendNote('✅ 模型端点已恢复');
+    }
+  } catch {
+    lastHealth = null;
+  }
+  renderStatus();
+}
+setInterval(pollHealth, 30000);
 
 /** JS → C# 标题栏通道（WebView2 WebMessage；浏览器环境静默） */
 function postToHost(msg) {
@@ -3847,6 +3883,7 @@ function boot() {
   loadState();
   refreshSessions();
   showWelcomeStandalone();
+  pollHealth();
   setInterval(pollEvents, 900);
   setInterval(refreshSessionsQuiet, 6000);
   setInterval(loadState, 15000);

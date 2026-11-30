@@ -121,6 +121,42 @@ export function startServer(deps: ServerDeps): Promise<string> {
     },
   };
   deps.provider.setVision(deps.vision ?? null);
+
+  // ---- 模型健康监控：后台心跳探测 {baseUrl}/models，状态栏实时展示 ----
+  const health = {
+    ok: null as boolean | null,
+    lastCheck: 0,
+    lastOkAt: 0,
+    lastError: '',
+    latencyMs: 0,
+    checking: false,
+  };
+  async function probeModel(): Promise<void> {
+    if (health.checking) return;
+    health.checking = true;
+    const t0 = Date.now();
+    try {
+      const cfg = deps.provider.getConfig();
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 5000);
+      const r = await fetch(cfg.baseUrl.replace(/\/+$/, '') + '/models', { signal: ctl.signal });
+      clearTimeout(timer);
+      health.latencyMs = Date.now() - t0;
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      health.ok = true;
+      health.lastOkAt = Date.now();
+      health.lastError = '';
+    } catch (e) {
+      health.ok = false;
+      health.lastError = String((e as Error)?.message ?? e);
+    } finally {
+      health.lastCheck = Date.now();
+      health.checking = false;
+    }
+  }
+  const healthTimer = setInterval(() => void probeModel(), 30000);
+  healthTimer.unref?.();
+  void probeModel();
   // SQLite 投影（懒加载；无 --experimental-sqlite 时 available=false 优雅降级）
   const projection = new SessionProjection(resolve(deps.workspaceRoot, 'data', 'sessions.db'));
   void projection.init();
@@ -187,7 +223,11 @@ export function startServer(deps: ServerDeps): Promise<string> {
     const pathname = url.pathname;
     try {
       if (pathname === '/api/health') {
-        return json(res, 200, { ok: true });
+        const cfg = deps.provider.getConfig();
+        return json(res, 200, {
+          ok: true,
+          model: { ok: health.ok, latencyMs: health.latencyMs, lastCheck: health.lastCheck, lastOkAt: health.lastOkAt, lastError: health.lastError, name: cfg.model, baseUrl: cfg.baseUrl },
+        });
       }
 
       // 静态资源放行（不含数据；令牌只保护 API）
@@ -218,6 +258,19 @@ export function startServer(deps: ServerDeps): Promise<string> {
           workspaceRoot: deps.workspaceRoot,
           tools: deps.registry.names(),
           mcp: deps.mcpSummary,
+        });
+      }
+
+      if (pathname === '/api/health/model' && req.method === 'GET') {
+        const cfg = deps.provider.getConfig();
+        return json(res, 200, {
+          ok: health.ok,
+          latencyMs: health.latencyMs,
+          lastCheck: health.lastCheck,
+          lastOkAt: health.lastOkAt,
+          lastError: health.lastError,
+          model: cfg.model,
+          baseUrl: cfg.baseUrl,
         });
       }
 
@@ -258,6 +311,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
         }
         // 持久化（apiKey 除外 —— 零落盘）
         await persistSettings().catch(() => {});
+        void probeModel(); // 端点/模型可能变了 → 立即重探
         const cfg = deps.provider.getConfig();
         return json(res, 200, { ok: true, model: cfg.model, baseUrl: cfg.baseUrl, autoApprove: runtime.autoApprove, vision: runtime.vision });
       }
@@ -383,7 +437,14 @@ export function startServer(deps: ServerDeps): Promise<string> {
           void autoTitle(sessionId, text, result.reply); // 流式同样触发自动标题
         } catch (err) {
           deps.log(`[turn] 回合失败: ${(err as Error).message}`);
-          if (!closed) sse('error', { message: (err as Error).message });
+          // 连接类失败 → 立即标记模型不健康（不等下一次心跳）
+          const msg = (err as Error).message || '';
+          if (/fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|socket|abort/i.test(msg)) {
+            health.ok = false;
+            health.lastError = msg;
+            health.lastCheck = Date.now();
+          }
+          if (!closed) sse('error', { message: msg });
         } finally {
           busy.delete(sessionId);
           aborts.delete(sessionId);
