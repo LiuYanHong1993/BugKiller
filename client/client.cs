@@ -14,6 +14,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -66,6 +67,8 @@ namespace AgentPlatform
 
         /** 活跃 WebView2 实例（object 持有，WEBVIEW2 构建内转型使用） */
         internal static object ActiveWv;
+        /// <summary>WebView2 → 宿主的「检查更新」请求标志（MainForm 定时器消费）</summary>
+        internal static volatile bool CheckUpdateRequested;
 
         /** JS → 宿主消息（会话标题等） */
         internal static Action<string> WebMessageSink;
@@ -181,7 +184,7 @@ namespace AgentPlatform
             _form.Show();
 
             StartKernel();
-            StartUpdateCheck();
+            StartUpdateCheck(false);
             StartModelServerWatcher();
             Application.Run(this);
         }
@@ -281,18 +284,42 @@ namespace AgentPlatform
         private const string AppVersion = "0.4.0";
         private const string ReleasesApi = "https://api.github.com/repos/LiuYanHong1993/BugKiller/releases/latest";
 
-        private void StartUpdateCheck()
+        public void StartUpdateCheck(bool force)
         {
-            System.Threading.Thread t = new System.Threading.Thread(CheckUpdateLoop);
+            System.Threading.Thread t = new System.Threading.Thread(delegate() { CheckUpdateLoop(force); });
             t.IsBackground = true;
             t.Start();
         }
 
-        private void CheckUpdateLoop()
+        /// <summary>把检查结果推给 Web UI（设置页「版本与更新」卡片内联显示）。ExecuteScriptAsync 必须在 UI 线程调用。</summary>
+        private void PushUpdateResult(string status, string tag, string message)
         {
             try
             {
-                System.Threading.Thread.Sleep(15000); // 启动稳定后再查，不抢启动资源
+                string esc = (message ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ").Replace("\r", "");
+                string payload = "{\"status\":\"" + status + "\",\"tag\":\"" + (tag ?? "") + "\",\"version\":\"" + AppVersion + "\",\"message\":\"" + esc + "\"}";
+                if (_form != null && Program.ActiveWv != null)
+                {
+                    _form.BeginInvoke((MethodInvoker)delegate
+                    {
+                        try
+                        {
+                            var wv2 = Program.ActiveWv as Microsoft.Web.WebView2.WinForms.WebView2;
+                            if (wv2 != null)
+                                wv2.ExecuteScriptAsync("window.__updateResult && window.__updateResult(" + payload + ");");
+                        }
+                        catch { }
+                    });
+                }
+            }
+            catch { }
+        }
+
+        private void CheckUpdateLoop(bool force)
+        {
+            try
+            {
+                if (!force) System.Threading.Thread.Sleep(15000); // 启动稳定后再查，不抢启动资源
                 ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // TLS 1.2
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(ReleasesApi);
                 req.UserAgent = "BugKiller-Client/" + AppVersion;
@@ -304,26 +331,185 @@ namespace AgentPlatform
                     string json = sr.ReadToEnd();
                     string tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
                     string url = Regex.Match(json, "\"html_url\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
-                    Log("[update] 最新=" + tag + " 当前=v" + AppVersion);
-                    if (string.IsNullOrEmpty(tag)) return;
-                    string remote = tag.TrimStart('v', 'V');
-                    if (IsNewerVersion(remote, AppVersion))
+                    // 找 zip 安装包附件（browser_download_url 里挑 agent-platform-*.zip）
+                    string zipUrl = "";
+                    foreach (Match am in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
                     {
-                        string open = string.IsNullOrEmpty(url) ? "https://github.com/LiuYanHong1993/BugKiller/releases" : url;
-                        string title = "发现新版本 " + tag;
-                        string body = "点此打开下载页（当前 v" + AppVersion + "）";
+                        string u = am.Groups[1].Value;
+                        if (u.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && u.IndexOf("agent-platform-", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            zipUrl = u;
+                            break;
+                        }
+                    }
+                    Log("[update] 最新=" + tag + " 当前=v" + AppVersion + (zipUrl != "" ? "（含安装包）" : ""));
+                    if (string.IsNullOrEmpty(tag))
+                    {
+                        if (force) NotifyCheckResult("检查失败：发布信息为空", null);
+                        return;
+                    }
+                    string remote = tag.TrimStart('v', 'V');
+                    bool newer = IsNewerVersion(remote, AppVersion);
+                    if (newer && zipUrl != "")
+                    {
+                        string zurl = zipUrl;
                         if (_form != null)
                         {
-                            _form.BeginInvoke((MethodInvoker)delegate { NotifyToast.ShowToast(title, body, open); });
-                            Log("[update] 发现新版本，已提示：" + tag);
+                            _form.BeginInvoke((MethodInvoker)delegate
+                            {
+                                NotifyToast.ShowToast("发现新版本 " + tag, "点击自动下载并安装（当前 v" + AppVersion + "）",
+                                    delegate { BeginAutoUpdate(zurl, tag); });
+                                Log("[update] 发现新版本，已提示自动更新：" + tag);
+                            });
                         }
+                        PushUpdateResult("found", tag, "发现新版本 " + tag + "，可一键下载安装");
+                    }
+                    else if (newer)
+                    {
+                        string open = string.IsNullOrEmpty(url) ? "https://github.com/LiuYanHong1993/BugKiller/releases" : url;
+                        if (_form != null)
+                        {
+                            _form.BeginInvoke((MethodInvoker)delegate { NotifyToast.ShowToast("发现新版本 " + tag, "点此打开下载页（当前 v" + AppVersion + "）", open); });
+                        }
+                        PushUpdateResult("found", tag, "发现新版本 " + tag + "（无安装包附件，请到发布页手动下载）");
+                    }
+                    else if (force)
+                    {
+                        NotifyCheckResult("当前已是最新版本 v" + AppVersion, null);
+                        PushUpdateResult("latest", tag, "当前已是最新版本 v" + AppVersion);
                     }
                 }
             }
             catch (Exception ex)
             {
                 Log("[update] 检查跳过：" + ex.Message);
+                if (force) NotifyCheckResult("检查失败：" + ex.Message, null);
+                PushUpdateResult("error", "", "检查失败：" + ex.Message);
             }
+        }
+
+        private void NotifyCheckResult(string msg, string clickUrl)
+        {
+            Log("[update] " + msg);
+            if (_form != null)
+            {
+                _form.BeginInvoke((MethodInvoker)delegate { NotifyToast.ShowToast("检查更新", msg, clickUrl); });
+            }
+        }
+
+        // ---- 自动更新：下载 → 解压 → 验签 → 确认 → 升级脚本换文件 → 重启 ----
+
+        private void BeginAutoUpdate(string zipUrl, string tag)
+        {
+            System.Threading.Thread t = new System.Threading.Thread(delegate() { AutoUpdateWorker(zipUrl, tag); });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void AutoUpdateWorker(string zipUrl, string tag)
+        {
+            try
+            {
+                string work = Path.Combine(Path.GetTempPath(), "BugKiller-update");
+                string zipFile = Path.Combine(work, "update.zip");
+                string extDir = Path.Combine(work, "pkg");
+                Directory.CreateDirectory(work);
+                Log("[update] 开始下载：" + zipUrl);
+                PushUpdateResult("downloading", tag, "正在下载新版本…");
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(zipUrl);
+                req.UserAgent = "BugKiller-Client/" + AppVersion;
+                req.Proxy = WebRequest.GetSystemWebProxy();
+                using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
+                using (Stream inS = res.GetResponseStream())
+                using (FileStream fs = new FileStream(zipFile, FileMode.Create, FileAccess.Write))
+                {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = inS.Read(buf, 0, buf.Length)) > 0) fs.Write(buf, 0, n);
+                }
+                Log("[update] 下载完成 " + new FileInfo(zipFile).Length + " 字节，解压中…");
+                PushUpdateResult("verifying", tag, "下载完成，正在解压并验签…");
+                if (Directory.Exists(extDir)) Directory.Delete(extDir, true);
+                ZipFile.ExtractToDirectory(zipFile, extDir);
+                // zip 内可能带一层顶层目录（Compress-Archive 打包目录名）→ 找包根
+                string root = extDir;
+                string[] subs = Directory.GetDirectories(extDir);
+                if (subs.Length == 1 && Directory.GetFiles(extDir).Length == 0) root = subs[0];
+                if (!File.Exists(Path.Combine(root, "manifest.json")) || !File.Exists(Path.Combine(root, "scripts", "verify-package.mjs")))
+                    throw new Exception("包结构不完整（缺少 manifest.json）");
+                // 复用随包校验器：Ed25519 验签 + 全量 sha256
+                ProcessStartInfo vp = new ProcessStartInfo();
+                vp.FileName = _nodePath;
+                vp.Arguments = "\"scripts\\verify-package.mjs\" \"" + root + "\"";
+                vp.WorkingDirectory = root;
+                vp.UseShellExecute = false;
+                vp.CreateNoWindow = true;
+                vp.RedirectStandardOutput = true;
+                vp.RedirectStandardError = true;
+                using (Process p = Process.Start(vp))
+                {
+                    string so = p.StandardOutput.ReadToEnd();
+                    string se = p.StandardError.ReadToEnd();
+                    if (!p.WaitForExit(60000)) throw new Exception("验签超时");
+                    if (p.ExitCode != 0) throw new Exception("验签失败：" + (so + se).Trim());
+                    Log("[update] " + so.Trim());
+                }
+                PushUpdateResult("ready", tag, "验签通过，等待确认安装…");
+                if (_form != null)
+                {
+                    _form.BeginInvoke((MethodInvoker)delegate
+                    {
+                        try
+                        {
+                            DialogResult dr = MessageBox.Show(_form,
+                                "新版本 " + tag + " 已下载并验签通过。\n\n立即重启并安装？（会话与设置数据会保留）",
+                                "BugKiller 更新", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+                            if (dr != DialogResult.OK) { Log("[update] 用户取消安装"); PushUpdateResult("cancelled", tag, "已取消安装"); return; }
+                            ApplyUpdate(root);
+                        }
+                        catch (Exception ex2) { Log("[update] 安装失败：" + ex2.Message); PushUpdateResult("error", tag, "安装失败：" + ex2.Message); }
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("[update] 自动更新失败：" + ex.Message);
+                PushUpdateResult("error", tag, "自动更新失败：" + ex.Message);
+                if (_form != null)
+                {
+                    _form.BeginInvoke((MethodInvoker)delegate
+                    {
+                        NotifyToast.ShowToast("更新失败", ex.Message, "https://github.com/LiuYanHong1993/BugKiller/releases");
+                    });
+                }
+            }
+        }
+
+        private void ApplyUpdate(string newDir)
+        {
+            string exe = Process.GetCurrentProcess().MainModule.FileName;
+            int pid = Process.GetCurrentProcess().Id;
+            string cmd = Path.Combine(Path.GetTempPath(), "BugKiller-update", "apply.cmd");
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("@echo off");
+            sb.AppendLine(":wait");
+            sb.AppendLine("tasklist /FI \"PID eq " + pid + "\" 2>nul | find /I \"" + pid + "\" >nul");
+            sb.AppendLine("if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto wait)");
+            // data/（用户数据）与 webview2-profile（缓存）原地保留，不参与覆盖
+            sb.AppendLine("robocopy \"" + newDir + "\" \"" + _installDir + "\" /E /NFL /NDL /NJH /NJS /NP /XD data webview2-profile");
+            sb.AppendLine("start \"\" \"" + exe + "\"");
+            sb.AppendLine("del \"%~f0\"");
+            File.WriteAllText(cmd, sb.ToString(), Encoding.Default); // cmd 脚本按本地代码页解析
+            Log("[update] 升级脚本就绪，退出客户端：" + cmd);
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = "/c \"" + cmd + "\"",
+                CreateNoWindow = true,
+                UseShellExecute = false
+            });
+            ExitApp();
         }
 
         private static bool IsNewerVersion(string remote, string local)
@@ -827,6 +1013,19 @@ namespace AgentPlatform
             Icon = ClientController.LoadAppIcon();
             FormBorderStyle = FormBorderStyle.None; // 一体化自绘标题栏
 
+            // WebView2 → 宿主请求轮询（检查更新等，500ms）
+            System.Windows.Forms.Timer msgTimer = new System.Windows.Forms.Timer();
+            msgTimer.Interval = 500;
+            msgTimer.Tick += delegate
+            {
+                if (Program.CheckUpdateRequested)
+                {
+                    Program.CheckUpdateRequested = false;
+                    _owner.StartUpdateCheck(true);
+                }
+            };
+            msgTimer.Start();
+
             // 手动布局（WebView2 是 HWND 宿主控件，Dock 叠放会被它盖住 → 标题栏与内容矩形必须不重叠）
             // 注意：窗口键字段由 BuildCaption 赋值并加入标题栏 —— 此处不得重复创建
             _caption = BuildCaption();
@@ -1169,6 +1368,13 @@ namespace AgentPlatform
                     try
                     {
                         string json = e2.WebMessageAsJson;
+                        // 手动检查更新（设置页按钮）：通过主窗体控制器触发
+                        if (json != null && json.IndexOf("check-update", StringComparison.Ordinal) >= 0)
+                        {
+                            ClientController.Log("[update] 收到手动检查更新请求");
+                            Program.CheckUpdateRequested = true;
+                            return;
+                        }
                         // 原生文件夹选择器：选择结果经 ExecuteScriptAsync 回传 JS
                         if (json != null && json.IndexOf("pick-folder", StringComparison.Ordinal) >= 0)
                         {

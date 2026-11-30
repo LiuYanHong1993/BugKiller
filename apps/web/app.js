@@ -300,7 +300,7 @@ function renderStatus() {
       ? '<span style="color:#f85149">●</span> '
       : '<span style="color:#3fb950">●</span> '
     : '';
-  sb.innerHTML = dot + `BugKiller v0.3.1 · ${connOn ? '本地内核' : '内核未连接'}`;
+  sb.innerHTML = dot + `BugKiller v0.4.0 · ${connOn ? '本地内核' : '内核未连接'}`;
   if (lastHealth) {
     sb.title =
       `模型 ${lastHealth.model} @ ${lastHealth.baseUrl}\n` +
@@ -3570,11 +3570,28 @@ function renderSettingsPage() {
   };
   drawUsage();
 
+  // ---- 版本与更新 ----
   const updCard = pageCard('版本与更新', '检查 GitHub Releases 新版本；发现新版可一键下载并验签安装',
     '<button class="pbtn accent" id="updCheck">检查更新</button>');
   stream.appendChild(updCard);
-  updCard.querySelector('#updCheck').onclick = () => {
-    appendNote('🔄 正在检查更新…（有结果会弹右下角提示）');
+  const updBody = updCard.querySelector('.pc-body');
+  const renderUpdResult = () => {
+    let box = updBody.querySelector('#updResult');
+    if (!box) { box = document.createElement('div'); box.id = 'updResult'; updBody.appendChild(box); }
+    const r = state.updateResult;
+    if (!r) { box.innerHTML = ''; return; }
+    const color = r.status === 'found' ? '#3fb950' : r.status === 'error' ? '#f85149' : 'var(--muted)';
+    box.innerHTML = `<div class="pc-empty" style="padding:6px 2px"><span style="color:${color}">●</span> ${esc(r.message || '')}` +
+      (r.status === 'found' ? ` —— 右下角气泡可一键升级，或到 <a href="https://github.com/LiuYanHong1993/BugKiller/releases/tag/${esc(r.tag)}" target="_blank" style="color:var(--accent)">发布页</a> 手动下载` : '') + `</div>`;
+  };
+  renderUpdResult();
+  window.__updateResult = (r) => {
+    state.updateResult = r;
+    if (state.view === 'settings') { renderSettingsPage(); }
+  };
+  updBody.querySelector('#updCheck').onclick = () => {
+    state.updateResult = { status: 'checking', message: '正在检查更新…' };
+    renderUpdResult();
     postToHost({ type: 'check-update' });
   };
 
