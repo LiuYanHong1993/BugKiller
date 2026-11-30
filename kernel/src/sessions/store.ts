@@ -155,14 +155,16 @@ export class SessionStore {
     return kept.length;
   }
 
-  /** 分叉会话：复制全部事件到新会话（标题加「（分叉）」），返回新 id（） */
-  async fork(sessionId: string): Promise<string> {
+  /** 分叉会话：复制全部（或 uptoSeq 及之前）事件到新会话（标题加「（分叉）」），返回新 id */
+  async fork(sessionId: string, uptoSeq?: number): Promise<string> {
     const events = await this.read(sessionId);
     if (events.length === 0) throw new Error(`会话不存在：${sessionId}`);
+    const kept = typeof uptoSeq === 'number' && uptoSeq > 0 ? events.filter((e) => e.seq <= uptoSeq) : events;
+    if (!kept.length) throw new Error('分叉点之前没有可复制的事件');
     const forkId = newId();
-    const first = events[0]!;
+    const first = kept[0]!;
     const title = `${String(first.title ?? '会话').slice(0, 40)}（分叉）`;
-    const copied = events.map((e, i) => {
+    const copied = kept.map((e, i) => {
       const c: SessionEvent = { ...e, seq: i + 1 };
       if (i === 0) {
         c.type = 'session_start';
@@ -172,6 +174,12 @@ export class SessionStore {
       }
       return c;
     });
+    copied.push({
+      type: 'note',
+      ts: new Date().toISOString(),
+      seq: copied.length + 1,
+      text: `⑂ 分叉自会话 ${sessionId} 第 ${kept[kept.length - 1]!.seq} 条消息${uptoSeq ? `（截取至 seq=${uptoSeq}）` : '（全量）'}`,
+    } as unknown as SessionEvent);
     await appendFile(this.fileOf(forkId), copied.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf8');
     this.counters.set(forkId, copied.length);
     return forkId;

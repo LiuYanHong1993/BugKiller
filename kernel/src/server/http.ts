@@ -543,10 +543,12 @@ export function startServer(deps: ServerDeps): Promise<string> {
         return json(res, 200, { kept });
       }
 
-      // 分叉会话：复制全部历史到新会话
+      // 分叉会话：复制全部（或 upto 及之前）历史到新会话
       m = pathname.match(/^\/api\/sessions\/([A-Za-z0-9-]+)\/fork$/);
       if (m && req.method === 'POST') {
-        const newId = await deps.store.fork(m[1]!);
+        const body = await readJson(req).catch(() => null);
+        const upto = body && typeof (body as { upto?: unknown }).upto === 'number' ? (body as { upto: number }).upto : undefined;
+        const newId = await deps.store.fork(m[1]!, upto);
         return json(res, 200, { id: newId });
       }
 

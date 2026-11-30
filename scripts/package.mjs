@@ -78,13 +78,14 @@ if (!existsSync(prevData)) {
     console.log(`[package] 跨版本数据迁移：继承自 ${cands[0].n}/data`);
   }
 }
-if (existsSync(stageRoot)) {
-  rmSync(stageRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
-}
 if (existsSync(prevData)) {
+  // 关键顺序：先备份数据，再删 stage（否则 rm 会把还没备份的用户数据一起删掉）
   copyTree(prevData, dataBackup, { tolerant: true });
   // WebView2 浏览缓存：运行中的客户端会锁文件（EBUSY）→ 备份/还原都排除，客户端自动重建
   rmSync(join(dataBackup, 'webview2-profile'), { recursive: true, force: true });
+}
+if (existsSync(stageRoot)) {
+  rmSync(stageRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
 mkdirSync(stageRoot, { recursive: true });
 

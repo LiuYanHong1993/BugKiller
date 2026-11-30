@@ -335,6 +335,7 @@ function cmdActions() {
   const acts = [
     { label: '新建会话', kw: 'new session 新建', run: () => newSession(false) },
     { label: '打开工作区抽屉', kw: 'workspace files 工作区 文件', run: () => openWsDrawer() },
+    { label: '会话对比（并排）', kw: 'compare diff 对比 分支', run: () => openCompareModal() },
     { label: '切换：项目 / 产品管理', kw: 'projects 页面', run: () => switchView('projects') },
     { label: '切换：办公套件', kw: 'office 页面', run: () => switchView('office') },
     { label: '切换：云智能体', kw: 'agents 页面', run: () => switchView('agents') },
@@ -347,6 +348,56 @@ function cmdActions() {
   ];
   return acts;
 }
+// ---- 会话对比：并排查看两个会话的 user/assistant 回合 ----
+async function openCompareModal() {
+  const mask = document.createElement('div');
+  mask.className = 'modal-mask';
+  mask.innerHTML =
+    `<div class="modal-box" style="max-width:1100px;width:96%;height:82vh;display:flex;flex-direction:column">` +
+    `<div style="display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.08)">` +
+    `<b style="font-size:13px">会话对比</b>` +
+    `<select id="cmpA" style="flex:1"></select><span class="dim">vs</span><select id="cmpB" style="flex:1"></select>` +
+    `<button class="pbtn" id="cmpClose">关闭</button></div>` +
+    `<div id="cmpBody" style="flex:1;overflow:auto;padding:12px;display:grid;grid-template-columns:1fr 1fr;gap:10px"></div></div>`;
+  document.body.appendChild(mask);
+  mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
+  mask.querySelector('#cmpClose').onclick = () => mask.remove();
+  const selA = mask.querySelector('#cmpA');
+  const selB = mask.querySelector('#cmpB');
+  const { sessions } = await api('/api/sessions');
+  const live = sessions.filter((s) => !s.archived);
+  for (const sel of [selA, selB]) {
+    sel.innerHTML = live.map((s) => `<option value="${s.id}">${esc(truncate(s.title || s.id, 40))}</option>`).join('');
+  }
+  if (state.sessionId) selA.value = state.sessionId;
+  if (live.length > 1 && selB.selectedIndex === selA.selectedIndex) selB.selectedIndex = 1;
+  const col = (s, evs) => {
+    const items = evs.filter((e) => e.type === 'user' || e.type === 'assistant');
+    return `<div style="border:1px solid rgba(255,255,255,.08);border-radius:8px;padding:8px;overflow:auto;max-height:100%">` +
+      `<div style="font-weight:700;font-size:12px;margin-bottom:6px">${esc(truncate(s.title || s.id, 30))}</div>` +
+      (items.length ? items.map((e) =>
+        `<div style="margin-bottom:8px"><div style="font-size:10px;color:var(--muted)">${e.type === 'user' ? '🙋 用户' : '🤖 agent'}</div>` +
+        `<div style="font-size:12px;white-space:pre-wrap;word-break:break-word">${esc(truncate(String(e.text || ''), 600))}</div></div>`).join('')
+      : '<div class="pc-empty">无对话内容</div>') + `</div>`;
+  };
+  const draw = async () => {
+    const body = mask.querySelector('#cmpBody');
+    body.innerHTML = '<div class="pc-empty">加载中…</div>';
+    try {
+      const [ea, eb] = await Promise.all([
+        api(`/api/sessions/${selA.value}/events?since=0`).then((d) => d.events || []),
+        api(`/api/sessions/${selB.value}/events?since=0`).then((d) => d.events || []),
+      ]);
+      const sa = live.find((s) => s.id === selA.value);
+      const sb = live.find((s) => s.id === selB.value);
+      body.innerHTML = col(sa, ea) + col(sb, eb);
+    } catch (e) { body.innerHTML = `<div class="pc-empty">加载失败：${esc(e.message)}</div>`; }
+  };
+  selA.onchange = draw;
+  selB.onchange = draw;
+  draw();
+}
+
 function openCmdPalette() {
   if ($('cmdPalette')) return;
   const mask = document.createElement('div');
@@ -2627,8 +2678,9 @@ async function locateTurnOrigin(div, getText) {
   for (let i = idx; i >= 0; i--) {
     if (evs[i].type === 'user') { userSeq = evs[i].seq; userText = String(evs[i].text || ''); break; }
   }
+  const asstSeq = idx >= 0 ? evs[idx].seq : 0;
   if (userSeq && t) { t.dataset.userSeq = String(userSeq); t.dataset.userText = userText; } // 回填缓存
-  return { userSeq, userText };
+  return { userSeq, userText, asstSeq };
 }
 
 /** 给 assistant 消息挂悬停操作（⧉ 复制 / ↻ 重新生成 / ❝ 引用）；getText 支持流式动态文本 */
@@ -2676,6 +2728,25 @@ function attachAssistantActions(div, getText) {
   q.innerHTML = icon('quote', 13);
   q.onclick = () => quoteIntoInput(String(getText() || ''));
   div.appendChild(q);
+
+  // 分叉：以这条回复为终点复制出新会话（原会话不动）
+  const forkBtn = document.createElement('button');
+  forkBtn.type = 'button';
+  forkBtn.className = 'a-copy';
+  forkBtn.title = '从此处分叉出新会话（保留到此为止的上下文）';
+  forkBtn.innerHTML = '⑂';
+  forkBtn.onclick = async () => {
+    const o = await locateTurnOrigin(div, getText);
+    if (!o.asstSeq && !o.userSeq) { appendNote('无法定位分叉点（会话事件流中找不到对应消息）', true); return; }
+    if (!(await uiConfirm('从此条回复分叉出新会话？新会话继承到此为止的全部上下文，当前会话不受影响。', { title: '分叉会话', okText: '分叉' }))) return;
+    try {
+      const r = await api(`/api/sessions/${state.sessionId}/fork`, { method: 'POST', body: JSON.stringify({ upto: o.asstSeq || o.userSeq }) });
+      appendNote(`⑂ 已分叉出新会话，正在打开…`);
+      refreshSessions();
+      await openSession(r.id, '', { skipWelcome: true });
+    } catch (e) { appendNote('分叉失败：' + e.message, true); }
+  };
+  div.appendChild(forkBtn);
 }
 
 function appendMsg(kind, text, ts) {
@@ -3955,6 +4026,14 @@ function boot() {
   if (wsBtn) {
     wsBtn.innerHTML = icon('folderTree', 14);
     wsBtn.onclick = () => openWsDrawer();
+    const cmp = document.createElement('button');
+    cmp.type = 'button';
+    cmp.className = 'cbtn';
+    cmp.id = 'cmpBtn';
+    cmp.title = '会话对比：并排查看两个会话的对话内容';
+    cmp.innerHTML = '⇄';
+    cmp.onclick = () => openCompareModal();
+    wsBtn.parentNode.insertBefore(cmp, wsBtn);
   }
   const attachBtn = $('attachBtn');
   if (attachBtn) attachBtn.innerHTML = icon('plus', 14);
