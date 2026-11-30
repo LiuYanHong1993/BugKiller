@@ -509,6 +509,21 @@ button.session-item {
 .model-menu.pm-item { align-items: center; }
 .model-menu { min-width: 280px; }
 
+/* 命令面板 Ctrl+K */
+.cp-list { max-height: 46vh; overflow-y: auto; }
+.cp-item {
+  padding: 8px 12px; font-size: 12.5px; cursor: pointer;
+  border-bottom: 1px solid var(--line-soft, rgba(255,255,255,.05));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cp-item.on { background: rgba(122,162,247,.14); color: var(--text); }
+#cpInput {
+  width: 100%; box-sizing: border-box; padding: 12px 14px;
+  background: transparent; border: none; outline: none;
+  border-bottom: 1px solid var(--line-soft, rgba(255,255,255,.08));
+  color: var(--text); font-size: 13.5px;
+}
+
 /* ================= 主区 ================= */
 
 #main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }

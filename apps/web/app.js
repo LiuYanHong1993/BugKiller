@@ -329,6 +329,78 @@ setInterval(pollHealth, 30000);
 function postToHost(msg) {
   try { window.chrome && window.chrome.webview && window.chrome.webview.postMessage(JSON.stringify(msg)); } catch { /* ignore */ }
 }
+
+// ---- 命令面板 Ctrl+K：全局模糊搜索快捷操作 ----
+function cmdActions() {
+  const acts = [
+    { label: '新建会话', kw: 'new session 新建', run: () => newSession(false) },
+    { label: '打开工作区抽屉', kw: 'workspace files 工作区 文件', run: () => openWsDrawer() },
+    { label: '切换：项目 / 产品管理', kw: 'projects 页面', run: () => switchView('projects') },
+    { label: '切换：办公套件', kw: 'office 页面', run: () => switchView('office') },
+    { label: '切换：云智能体', kw: 'agents 页面', run: () => switchView('agents') },
+    { label: '切换：设置', kw: 'settings 设置页', run: () => switchView('settings') },
+    { label: '权限：仅可查看', kw: 'read-only 只读 权限', run: async () => { await api('/api/settings', { method: 'POST', body: JSON.stringify({ mode: 'read-only' }) }); appendNote('👁 已切换为仅可查看'); loadState(); } },
+    { label: '权限：工作区权限', kw: 'workspace 权限 审批', run: async () => { await api('/api/settings', { method: 'POST', body: JSON.stringify({ mode: 'workspace-write', autoApprove: false }) }); appendNote('🛡 已切换为工作区权限'); loadState(); } },
+    { label: '权限：完全权限（无人值守）', kw: 'auto 全部 权限', run: async () => { await api('/api/settings', { method: 'POST', body: JSON.stringify({ mode: 'workspace-write', autoApprove: true }) }); appendNote('⚡ 已切换为完全权限'); loadState(); } },
+    { label: '计划模式开关', kw: 'plan 计划', run: () => { const b = $('planToggle'); if (b) b.click(); } },
+    { label: '检查更新', kw: 'update 更新', run: () => { appendNote('🔄 正在检查更新…'); postToHost({ type: 'check-update' }); } },
+  ];
+  return acts;
+}
+function openCmdPalette() {
+  if ($('cmdPalette')) return;
+  const mask = document.createElement('div');
+  mask.id = 'cmdPalette';
+  mask.className = 'modal-mask';
+  mask.style.alignItems = 'flex-start';
+  mask.style.paddingTop = '12vh';
+  mask.innerHTML =
+    `<div class="modal-box" style="max-width:560px;width:92%;padding:0;overflow:hidden">` +
+    `<input id="cpInput" placeholder="输入命令或会话名…（↑↓ 选择，Enter 执行，Esc 关闭）" />` +
+    `<div id="cpList" class="cp-list"></div></div>`;
+  document.body.appendChild(mask);
+  const input = mask.querySelector('#cpInput');
+  const list = mask.querySelector('#cpList');
+  let items = [];
+  let idx = 0;
+  let sessions = [];
+  api('/api/sessions').then((d) => { sessions = (d.sessions || []).filter((s) => !s.archived).slice(0, 40); render(input.value); }).catch(() => {});
+  const close = () => mask.remove();
+  mask.onclick = (e) => { if (e.target === mask) close(); };
+  const render = (filter) => {
+    const f = (filter || '').toLowerCase();
+    items = cmdActions().filter((a) => !f || a.label.toLowerCase().includes(f) || a.kw.includes(f));
+    // 会话匹配
+    if (f) {
+      for (const s of sessions) {
+        if ((s.title || '').toLowerCase().includes(f) && items.length < 24) {
+          items.push({ label: `💬 ${s.title}`, kw: 'session', run: () => openSession(s.id) });
+        }
+      }
+    }
+    idx = 0;
+    list.innerHTML = items.length
+      ? items.map((a, i) => `<div class="cp-item${i === 0 ? ' on' : ''}" data-i="${i}">${esc(a.label)}</div>`).join('')
+      : '<div class="pc-empty" style="padding:10px">无匹配命令</div>';
+    for (const el of list.querySelectorAll('.cp-item')) {
+      el.onclick = () => { close(); items[Number(el.dataset.i)].run(); };
+      el.onmouseenter = () => { for (const x of list.querySelectorAll('.cp-item')) x.classList.remove('on'); el.classList.add('on'); idx = Number(el.dataset.i); };
+    }
+  };
+  input.onkeydown = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    if (e.key === 'ArrowDown') { e.preventDefault(); idx = Math.min(idx + 1, items.length - 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); idx = Math.max(idx - 1, 0); }
+    else if (e.key === 'Enter') { e.preventDefault(); const it = items[idx]; if (it) { close(); it.run(); } return; }
+    else return;
+    for (const el of list.querySelectorAll('.cp-item')) el.classList.toggle('on', Number(el.dataset.i) === idx);
+    const on = list.querySelector('.cp-item.on');
+    if (on) on.scrollIntoView({ block: 'nearest' });
+  };
+  input.oninput = () => render(input.value);
+  render('');
+  setTimeout(() => input.focus(), 0);
+}
 function updateTitle(t) {
   $('sessTitle').textContent = t;
   postToHost({ type: 'session-title', title: t });
@@ -4051,6 +4123,11 @@ function boot() {
     if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
       e.preventDefault();
       openFindBar();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+      e.preventDefault();
+      openCmdPalette();
       return;
     }
     if (e.key === 'Escape') {
