@@ -7,6 +7,7 @@ import { runCommandTool } from './run-command.ts';
 import { webFetchTool } from './web-fetch.ts';
 import { todoWriteTool, todoReadTool } from './todo.ts';
 import { createDelegateTool } from './delegate.ts';
+import { kbSearchTool } from './kb-search.ts';
 
 export function createDefaultRegistry(): ToolRegistry {
   const reg = new ToolRegistry();
@@ -16,6 +17,7 @@ export function createDefaultRegistry(): ToolRegistry {
   reg.register(webFetchTool);
   reg.register(todoWriteTool);
   reg.register(todoReadTool);
+  reg.register(kbSearchTool); // 知识库检索（知识库为空时优雅提示）
   reg.register(createDelegateTool(reg)); // 子代理委派（只读白名单，最后注册）
   return reg;
 }

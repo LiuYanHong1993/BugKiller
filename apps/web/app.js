@@ -3429,6 +3429,53 @@ function renderSettingsPage() {
   };
 
   // ---- 定时任务 ----
+  // ---- 知识库（RAG） ----
+  const kbCard = pageCard('知识库', '导入本地文本文档建立索引；agent 可用 kb_search 工具检索（支持 txt/md/代码等文本）',
+    '<button class="pbtn accent" id="kbIngest">＋ 导入文档</button>');
+  stream.appendChild(kbCard);
+  const kbBody = kbCard.querySelector('.pc-body');
+  const drawKb = async () => {
+    kbBody.innerHTML = '<div class="pc-empty">读取中…</div>';
+    let docs = [];
+    try { docs = (await api('/api/kb')).docs || []; } catch (e) { kbBody.innerHTML = `<div class="pc-empty">读取失败：${esc(e.message)}</div>`; return; }
+    kbBody.innerHTML = docs.length ? '' : '<div class="pc-empty">知识库为空 —— 点右上「＋ 导入文档」（PDF 请先转出文本）</div>';
+    for (const d of docs) {
+      const row = document.createElement('div');
+      row.className = 'prow';
+      row.innerHTML =
+        `<span class="prow-t">${esc(d.name)}</span>` +
+        `<span class="prow-time">${(d.size / 1024).toFixed(1)} KB · ${d.chunkCount} 块 · ${new Date(d.indexedAt).toLocaleDateString()}</span>` +
+        `<span class="prow-ops"><button class="pbtn danger" data-del>删除</button></span>`;
+      kbBody.appendChild(row);
+      row.querySelector('[data-del]').onclick = () => api(`/api/kb/${d.id}`, { method: 'DELETE' }).then(drawKb).catch(() => {});
+    }
+    if (docs.length) {
+      const srch = document.createElement('div');
+      srch.className = 'log-bar';
+      srch.style.marginTop = '6px';
+      srch.innerHTML = `<input id="kbQ" placeholder="试检索（Enter 执行）…" style="flex:1" /><button class="pbtn" id="kbGo">检索</button>`;
+      kbBody.appendChild(srch);
+      const run = async () => {
+        const q = srch.querySelector('#kbQ').value.trim();
+        if (!q) return;
+        const r = await api(`/api/kb/search?q=${encodeURIComponent(q)}`);
+        appendNote(r.hits.length ? `🔍 「${q}」命中 ${r.hits.length} 条，最高分 ${r.hits[0].score.toFixed(2)}（${r.hits[0].docName}）` : `🔍 「${q}」无命中`);
+      };
+      srch.querySelector('#kbGo').onclick = run;
+      srch.querySelector('#kbQ').onkeydown = (e) => { if (e.key === 'Enter') run(); };
+    }
+  };
+  drawKb();
+  kbCard.querySelector('#kbIngest').onclick = async () => {
+    const p = prompt('输入文档路径（工作区相对路径或绝对路径）：');
+    if (!p || !p.trim()) return;
+    try {
+      const r = await api('/api/kb/ingest', { method: 'POST', body: JSON.stringify({ path: p.trim() }) });
+      appendNote(`📚 已导入「${r.doc.name}」：${r.doc.chunkCount} 个片段`);
+      drawKb();
+    } catch (e) { alert('导入失败：' + e.message); }
+  };
+
   const jobCard = pageCard('定时任务', '一次性 / 每天定时触发会话回合（后台静默执行，完成后通知）',
     '<button class="pbtn accent" id="jobAdd">＋ 新建任务</button>');
   stream.appendChild(jobCard);

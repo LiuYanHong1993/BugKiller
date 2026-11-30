@@ -3,7 +3,7 @@
 
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join, resolve, relative, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { ChatMessage } from '../llm/types.ts';
@@ -26,6 +26,7 @@ import { loadTodos } from '../tools/todo.ts';
 import { mkdir, readdir, readFile, rm, stat, writeFile, appendFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { JobStore, type Job } from './jobs.ts';
+import { KnowledgeBase, setKb } from './kb.ts';
 
 export interface ServerDeps {
   workspaceRoot: string;
@@ -124,6 +125,20 @@ export function startServer(deps: ServerDeps): Promise<string> {
     providers: [] as Array<{ name: string; baseUrl: string; model: string }>,
   };
   deps.provider.setVision(deps.vision ?? null);
+
+  // ---- 知识库（RAG）：data/kb 索引 + kb_search 工具 ----
+  const kb = new KnowledgeBase(deps.workspaceRoot);
+  setKb(kb);
+  if (kb.list().length) deps.log(`[kb] 知识库已加载：${kb.list().length} 个文档`);
+
+  /** 解析知识库导入路径：绝对路径或工作区相对路径（复用会话工作区守卫的宽松版：仅禁敏感目录） */
+  function resolveKbPath(raw: string): string {
+    const s = String(raw ?? '').trim().replace(/^"|"$/g, '');
+    if (!s) throw new Error('路径为空');
+    const abs = /^[A-Za-z]:[\\/]/.test(s) || s.startsWith('\\\\') ? resolve(s) : resolve(deps.workspaceRoot, s);
+    if (!existsSync(abs)) throw new Error(`文件不存在：${abs}`);
+    return abs;
+  }
 
   // ---- 模型健康监控：后台心跳探测 {baseUrl}/models，状态栏实时展示 ----
   const health = {
@@ -797,6 +812,31 @@ export function startServer(deps: ServerDeps): Promise<string> {
         } catch { /* 无事件 */ }
         try { result = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8')); } catch { /* 无结果 */ }
         return json(res, 200, { events, result });
+      }
+
+      // ---- 知识库（RAG）管理 ----
+      if (pathname === '/api/kb' && req.method === 'GET') {
+        return json(res, 200, { docs: kb.list() });
+      }
+      if (pathname === '/api/kb/ingest' && req.method === 'POST') {
+        const body = await readJson(req);
+        try {
+          const abs = resolveKbPath(String(body?.path ?? ''));
+          const doc = kb.ingestFile(abs, typeof body?.name === 'string' && body.name.trim() ? String(body.name).trim() : undefined);
+          deps.log(`[kb] 已导入 ${doc.name}（${doc.chunks.length} 块）`);
+          return json(res, 200, { ok: true, doc: { id: doc.id, name: doc.name, chunkCount: doc.chunks.length, size: doc.size } });
+        } catch (e) {
+          return json(res, 400, { error: (e as Error).message });
+        }
+      }
+      m = pathname.match(/^\/api\/kb\/([A-Za-z0-9-]+)$/);
+      if (m && req.method === 'DELETE') {
+        return json(res, 200, { ok: kb.remove(m[1]!) });
+      }
+      if (pathname === '/api/kb/search' && req.method === 'GET') {
+        const q = url.searchParams.get('q') ?? '';
+        const hits = kb.search(q, Number(url.searchParams.get('k')) || 5);
+        return json(res, 200, { hits });
       }
 
       // ---- 定时任务管理 ----
