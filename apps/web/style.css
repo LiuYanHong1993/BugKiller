@@ -509,6 +509,13 @@ button.session-item {
 .model-menu.pm-item { align-items: center; }
 .model-menu { min-width: 280px; }
 
+/* 消息级用量标注 */
+.usage-badge {
+  margin-top: 8px; padding-top: 6px;
+  border-top: 1px dashed rgba(255,255,255,.08);
+  color: #8a8f98; font-size: 10.5px; font-family: var(--mono, Consolas, monospace);
+}
+
 /* 命令面板 Ctrl+K */
 .cp-list { max-height: 46vh; overflow-y: auto; }
 .cp-item {

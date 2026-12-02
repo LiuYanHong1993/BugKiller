@@ -2637,7 +2637,7 @@ function renderEvent(ev) {
         }
         state.stats.rounds += 1;
         updateStatusBar();
-        appendMsg('assistant', ev.text, ev.ts);
+        appendMsg('assistant', ev.text, ev.ts, ev);
       }
       break;
     case 'tool_call':
@@ -2893,11 +2893,24 @@ function attachAssistantActions(div, getText) {
   div.appendChild(forkBtn);
 }
 
-function appendMsg(kind, text, ts) {
+function appendMsg(kind, text, ts, meta) {
   const turn = currentTurnEl();
   const div = document.createElement('div');
   div.className = `msg ${kind}`;
   div.innerHTML = `<div class="body md">${md(text)}</div>`;
+  // 消息级用量标注：本次回复消耗 token 与轮数
+  if (kind === 'assistant' && meta) {
+    const tok = meta.usage && meta.usage.total_tokens;
+    const bits = [];
+    if (tok) bits.push(`⚡ ${Number(tok).toLocaleString()} tok`);
+    if (meta.rounds) bits.push(`${meta.rounds} 轮`);
+    if (bits.length) {
+      const badge = document.createElement('div');
+      badge.className = 'usage-badge';
+      badge.textContent = bits.join(' · ');
+      div.appendChild(badge);
+    }
+  }
   turn.appendChild(div);
   if (kind === 'assistant') {
     attachAssistantActions(div, () => text);
@@ -3179,6 +3192,7 @@ async function send() {
   // ---- 流式（SSE）：逐 token 打字机；过程事件实时；■ 真中断 ----
   let streamBody = null;
   let streamText = '';
+  let lastLiveMeta = null; // 最近一条 assistant 事件（含 usage）—— done 时做消息级用量标注
   let renderTimer = null;
   const flushStream = () => {
     if (streamBody) streamBody.innerHTML = md(streamText);
@@ -3260,8 +3274,9 @@ async function send() {
           } else if (streamBody) {
             streamText = String(data.text ?? streamText);
             flushStream();
+            lastLiveMeta = data;
           } else {
-            appendMsg('assistant', data.text, data.ts);
+            appendMsg('assistant', data.text, data.ts, data);
           }
           state.stats.rounds += 1;
           if (data.usage && data.usage.total_tokens) state.stats.tokens += data.usage.total_tokens;
@@ -3271,6 +3286,17 @@ async function send() {
           if (streamBody) {
             streamText = String(data.reply ?? streamText);
             flushStream();
+            // 消息级用量标注（流式回复）：usage 来自最近的 assistant 事件，轮数来自 done
+            const meta = lastLiveMeta || {};
+            const bits = [];
+            if (meta.usage && meta.usage.total_tokens) bits.push(`⚡ ${Number(meta.usage.total_tokens).toLocaleString()} tok`);
+            if (data.rounds) bits.push(`${data.rounds} 轮`);
+            if (bits.length) {
+              const badge = document.createElement('div');
+              badge.className = 'usage-badge';
+              badge.textContent = bits.join(' · ');
+              streamBody.appendChild(badge);
+            }
             streamBody = null;
           }
           finalizeTurn();
