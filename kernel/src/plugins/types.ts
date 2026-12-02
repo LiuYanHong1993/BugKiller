@@ -30,6 +30,8 @@ export interface PluginDecl {
   name?: string;
   entry: string;
   enabled?: boolean;
+  /** 进程隔离：插件跑在独立子进程，崩溃不拖垮内核（工具调用经 stdio JSON 转发） */
+  isolated?: boolean;
 }
 
 export interface PluginManifest {

@@ -1,5 +1,6 @@
 // 插件装载器：manifest + overlay patch 装配
 // 原则：单个插件失败只影响自身，绝不拖垮内核
+// 进程隔离：decl.isolated = true 的插件跑在独立子进程（stdio JSON 转发，崩溃按需重启）
 
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -7,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import type { ToolRegistry } from '../tools/registry.ts';
 import type { ToolContext } from '../tools/types.ts';
 import type { OverlayPatch, PluginHost, PluginLoadReport, PluginManifest, PluginModule } from './types.ts';
+import { IsolatedPlugin } from './isolated.ts';
 
 export interface LoadPluginsOptions {
   workspaceRoot: string;
@@ -36,6 +38,35 @@ export async function loadPlugins(opts: LoadPluginsOptions): Promise<PluginLoadR
     const name = decl.name ?? decl.entry;
     if (decl.enabled === false || disabled.has(name)) {
       reports.push({ name, status: 'disabled' });
+      continue;
+    }
+    // 进程隔离模式：独立子进程装载，工具以代理注册（崩溃不拖垮内核）
+    if (decl.isolated === true) {
+      const entryAbs = resolve(workspaceRoot, 'plugins', decl.entry);
+      if (!existsSync(entryAbs)) {
+        reports.push({ name, status: 'failed', error: `入口不存在：${decl.entry}` });
+        ctx.log(`[plugins] ${name} 入口不存在：${decl.entry}`);
+        continue;
+      }
+      try {
+        const iso = new IsolatedPlugin({
+          name,
+          entryAbs,
+          workspaceRoot,
+          nodePath: process.execPath,
+          log: ctx.log,
+        });
+        const tools = await iso.start();
+        const registered = iso.register(registry);
+        reports.push({ name, status: 'loaded', tools: registered });
+        ctx.log(
+          `[plugins] 已装载 ${name}（隔离进程${registered.length > 0 ? `，工具：${registered.join(', ')}` : '，未注册工具'}）`,
+        );
+      } catch (err) {
+        const msg = (err as Error).message;
+        reports.push({ name, status: 'failed', error: msg });
+        ctx.log(`[plugins] ${name} 隔离装载失败：${msg}`);
+      }
       continue;
     }
     try {
