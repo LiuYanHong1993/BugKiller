@@ -3393,15 +3393,19 @@ function handleFiles(files) {
         renderAttachChips();
       };
       rd.readAsDataURL(file);
-    } else if (file.size <= 200 * 1024 && (/\.(md|txt|json|csv|log|ya?ml|xml|html?|css|js|mjs|cjs|ts|tsx|jsx|py|java|c|cpp|h|go|rs|sql|sh|bat|ps1|toml|ini|cfg)$/i.test(file.name) || (file.type && file.type.startsWith('text/')))) {
+    } else if (file.size <= 512 * 1024 && (/\.(md|txt|json|csv|log|ya?ml|xml|html?|css|js|mjs|cjs|ts|tsx|jsx|py|java|c|cpp|h|go|rs|sql|sh|bat|ps1|toml|ini|cfg)$/i.test(file.name) || (file.type && file.type.startsWith('text/')))) {
       const rd = new FileReader();
       rd.onload = () => {
-        state.pendingFiles.push({ kind: 'text', name: file.name, text: String(rd.result) });
+        // 内联上限 64KB：超出部分截断并标注（完整文件仍上传到工作区，agent 可用 read_file 读全文）
+        let text = String(rd.result);
+        let truncated = false;
+        if (text.length > 64 * 1024) { text = text.slice(0, 64 * 1024); truncated = true; }
+        state.pendingFiles.push({ kind: 'text', name: file.name, text, truncated });
         renderAttachChips();
       };
       rd.readAsText(file);
     } else {
-      alert(`暂不支持该附件（仅文本/代码 ≤200KB 与图片 ≤6MB）：${file.name}`);
+      alert(`暂不支持该附件（仅文本/代码 ≤512KB 与图片 ≤6MB）：${file.name}`);
     }
   }
 }
@@ -3413,7 +3417,7 @@ async function buildPayload(text) {
   const uploadedPaths = [];
   for (const f of state.pendingFiles) {
     if (f.kind === 'text') {
-      fullText += `\n\n[附件 ${f.name}]\n\`\`\`\n${f.text}\n\`\`\``;
+      fullText += `\n\n[附件 ${f.name}${f.truncated ? '（已截断至 64KB，完整文件已存工作区）' : ''}]\n\`\`\`\n${f.text}\n\`\`\``;
       const up = await api('/api/upload', { method: 'POST', body: JSON.stringify({ name: f.name, base64: btoa(unescape(encodeURIComponent(f.text))), mime: 'text/plain' }) }).catch(() => null);
       if (up) uploadedPaths.push(up.path);
     } else {
