@@ -4625,6 +4625,58 @@ const WF_SAMPLE = JSON.stringify({
   ],
 }, null, 2);
 
+// 内置工作流模板库
+const WF_TEMPLATES = [
+  {
+    name: '📋 代码审查',
+    desc: '扫描关键文件 → 逐文件审查 → 汇总缺陷清单',
+    def: {
+      name: '代码审查',
+      steps: [
+        { id: 'scan', prompt: '列出工作区里最近改动的 3-5 个关键源码文件（按重要性排序，只输出文件路径列表）。' },
+        { id: 'review', prompt: '逐一阅读以下文件，每个文件按「正确性 / 边界 / 安全 / 可读性」列出问题（没有问题的文件跳过）：\n\n${scan}', dependsOn: ['scan'] },
+        { id: 'report', prompt: '把以下审查意见合并成一份缺陷清单：按严重度排序（阻断/严重/建议），每条一行，保留文件名：\n\n${review}', dependsOn: ['review'] },
+      ],
+    },
+  },
+  {
+    name: '📰 日报生成',
+    desc: '收集今日会话要点 → 生成日报（含待办）',
+    def: {
+      name: '日报生成',
+      steps: [
+        { id: 'collect', prompt: '回顾工作区 notes/ 目录与最近改动，列出今天完成的工作要点（每条一行）。' },
+        { id: 'risks', prompt: '基于以下工作要点，指出遗留风险与未完成事项：\n\n${collect}', dependsOn: ['collect'] },
+        { id: 'daily', prompt: '把以下内容写成一份简洁日报：第一段「今日完成」，第二段「风险与遗留」，最后列 3 条「明日待办」：\n\n完成事项：\n${collect}\n\n风险：\n${risks}', dependsOn: ['collect', 'risks'] },
+      ],
+    },
+  },
+  {
+    name: '🌐 调研报告',
+    desc: '并行检索 → 交叉汇总 → 输出结构化报告',
+    def: {
+      name: '调研报告',
+      steps: [
+        { id: 'q1', prompt: '调研主题：「在此填入主题」。用 web_fetch 检索并列出 5 个关键事实。' },
+        { id: 'q2', prompt: '调研主题：「在此填入主题」。列出当前主流的做法与 2-3 种不同观点。' },
+        { id: 'report', prompt: '综合以下两份材料写一份结构化调研报告（背景 / 关键事实 / 观点分歧 / 结论建议），控制在 500 字内：\n\n材料一：\n${q1}\n\n材料二：\n${q2}', dependsOn: ['q1', 'q2'] },
+      ],
+    },
+  },
+  {
+    name: '🌍 批量翻译',
+    desc: '抽取文本 → 分段翻译 → 合并校对',
+    def: {
+      name: '批量翻译',
+      steps: [
+        { id: 'extract', prompt: '把以下原文按段落切成 3 段并原样输出，每段前加 [P1] [P2] [P3] 标记（原文在下方；也可改为读取工作区文件）：\n\n「在此粘贴原文」' },
+        { id: 'translate', prompt: '把以下各段翻译成英文，保留 [P1] [P2] [P3] 标记与 Markdown 格式：\n\n${extract}', dependsOn: ['extract'] },
+        { id: 'polish', prompt: '校对以下译文：统一术语、修正不通顺处，输出最终版全文：\n\n${translate}', dependsOn: ['translate'] },
+      ],
+    },
+  },
+];
+
 function renderFlowsPage(listWrap) {
   listWrap.innerHTML =
     `<div class="wf-editor-box">` +
@@ -4634,13 +4686,32 @@ function renderFlowsPage(listWrap) {
     `<button class="pbtn accent" id="wfRun">▶ 运行工作流</button>` +
     `<button class="pbtn" id="wfSample">填入示例</button></div>` +
     `<div id="wfEvents" class="wf-events"></div></div>` +
-    `<div class="office-section" style="margin-top:14px"><div class="office-sec-t">运行历史 <span class="dim">data/workflows/</span></div><div id="wfRuns"><div class="pc-empty">加载中…</div></div></div>`;
+    `<div class="office-section" style="margin-top:14px"><div class="office-sec-t">运行历史 <span class="dim">data/workflows/</span></div><div id="wfRuns"><div class="pc-empty">加载中…</div></div></div>` +
+    `<div class="office-section" style="margin-top:14px"><div class="office-sec-t">模板库 <span class="dim">点击模板填入编辑器，可修改后运行</span></div><div id="wfTpls"></div></div>`;
 
   const jsonTa = listWrap.querySelector('#wfJson');
   const evBox = listWrap.querySelector('#wfEvents');
   jsonTa.value = WF_SAMPLE;
 
   listWrap.querySelector('#wfSample').onclick = () => { jsonTa.value = WF_SAMPLE; };
+
+  // 模板库
+  const tplBox = listWrap.querySelector('#wfTpls');
+  for (const t of WF_TEMPLATES) {
+    const row = document.createElement('div');
+    row.className = 'prow';
+    row.style.cursor = 'pointer';
+    row.innerHTML =
+      `<span class="prow-t">${esc(t.name)}</span>` +
+      `<span class="prow-time">${esc(t.desc)} · ${t.def.steps.length} 步</span>` +
+      `<span class="prow-ops"><button class="pbtn" data-fill>填入</button></span>`;
+    row.onclick = () => {
+      jsonTa.value = JSON.stringify(t.def, null, 2);
+      jsonTa.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    row.querySelector('[data-fill]').onclick = (e) => { e.stopPropagation(); row.onclick(); };
+    tplBox.appendChild(row);
+  }
 
   const drawEvents = (ev) => {
     const row = document.createElement('div');
