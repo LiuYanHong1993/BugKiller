@@ -490,9 +490,9 @@ export function startServer(deps: ServerDeps): Promise<string> {
               maxHistoryMessages: 40,
               extraSystem: skills.activePrompt() || undefined,
               toolWhitelist: skills.activeWhitelist(),
-              temperature: runtime.params.temperature,
+              temperature: await sessionTemperature(sessionId),
               planMode: body?.planMode === true,
-              maxTokens: typeof runtime.params.maxTokens === 'number' && runtime.params.maxTokens > 0 ? runtime.params.maxTokens : undefined,
+              maxTokens: await sessionMaxTokens(sessionId),
               ...(parts && parts.length ? { parts: parts as unknown as import('../llm/types.ts').ContentPart[] } : {}),
               ...(attachments && attachments.length ? { attachments } : {}),
             },
@@ -855,6 +855,25 @@ export function startServer(deps: ServerDeps): Promise<string> {
         return s ? json(res, 200, { ok: true, skill: s }) : json(res, 404, { error: '技能不存在' });
       }
 
+      // ---- 会话级模型参数 ----
+      m = pathname.match(/^\/api\/sessions\/([A-Za-z0-9-]+)\/params$/);
+      if (m && req.method === 'GET') {
+        return json(res, 200, { params: await deps.store.getParams(m[1]!) });
+      }
+      if (m && req.method === 'POST') {
+        const body = await readJson(req);
+        const p = body?.params as { temperature?: unknown; maxTokens?: unknown } | null | undefined;
+        let clean: { temperature?: number; maxTokens?: number | null } | null = null;
+        if (p && typeof p === 'object') {
+          clean = {};
+          if (typeof p.temperature === 'number' && p.temperature >= 0 && p.temperature <= 1) clean.temperature = p.temperature;
+          clean.maxTokens = typeof p.maxTokens === 'number' && p.maxTokens > 0 ? p.maxTokens : null;
+          if (!('temperature' in clean) && !('maxTokens' in clean)) clean = null;
+        }
+        await deps.store.setParams(m[1]!, clean);
+        return json(res, 200, { ok: true, params: clean });
+      }
+
       // ---- 知识库（RAG）管理 ----
       if (pathname === '/api/kb' && req.method === 'GET') {
         return json(res, 200, { docs: kb.list() });
@@ -1203,6 +1222,24 @@ export function startServer(deps: ServerDeps): Promise<string> {
   }
 
   /** 回合工具上下文：沙箱 + 审批门（审批事件可同时 emit 给 SSE） */
+  /** 会话级参数覆盖：temperature（会话未设置时回落全局） */
+  async function sessionTemperature(sessionId: string): Promise<number> {
+    try {
+      const p = await deps.store.getParams(sessionId);
+      if (p && typeof p.temperature === 'number' && p.temperature >= 0 && p.temperature <= 1) return p.temperature;
+    } catch { /* 会话不存在等情况回落全局 */ }
+    return runtime.params.temperature;
+  }
+
+  /** 会话级参数覆盖：maxTokens（会话未设置时回落全局） */
+  async function sessionMaxTokens(sessionId: string): Promise<number | undefined> {
+    try {
+      const p = await deps.store.getParams(sessionId);
+      if (p && typeof p.maxTokens === 'number' && p.maxTokens > 0) return p.maxTokens;
+    } catch { /* 回落全局 */ }
+    return typeof runtime.params.maxTokens === 'number' && runtime.params.maxTokens > 0 ? runtime.params.maxTokens : undefined;
+  }
+
   async function buildTurnCtx(sessionId: string, autoApproveOnce: boolean, emit?: (event: string, data: Record<string, unknown>) => void): Promise<ToolContext> {
     const wsRoot = await getWorkspaceRoot(sessionId);
     let sandbox = sandboxes.get(sessionId);

@@ -322,6 +322,35 @@ async function pollHealth() {
     lastHealth = null;
   }
   renderStatus();
+  pollUsage();
+}
+
+// ---- 今日 Token 用量 / 上限进度（状态栏） ----
+let usageNotified80 = false;
+let usageNotified100 = false;
+async function pollUsage() {
+  try {
+    const u = await api('/api/usage');
+    const el = $('sbUsage');
+    const sep = $('sbUsageSep');
+    if (!el) return;
+    const today = u.today ? u.today.tokens : 0;
+    const limit = u.limit;
+    if (!limit) { el.style.display = 'none'; sep.style.display = 'none'; return; }
+    const pct = Math.min(100, Math.round((today / limit) * 100));
+    const color = pct >= 100 ? '#f85149' : pct >= 80 ? '#e8913d' : '#3fb950';
+    el.style.display = '';
+    sep.style.display = '';
+    el.innerHTML = `<span style="color:${color}">📊</span> 今日 ${today.toLocaleString()} / ${limit.toLocaleString()} tok（${pct}%）`;
+    el.title = '每日 Token 用量进度（设置页可改上限）';
+    if (pct >= 100 && !usageNotified100) {
+      usageNotified100 = true;
+      appendNote(`🛑 今日 Token 用量已达上限（${today.toLocaleString()} / ${limit.toLocaleString()}）—— 建议明天再跑大批量任务`, true);
+    } else if (pct >= 80 && !usageNotified80) {
+      usageNotified80 = true;
+      appendNote(`⚠ 今日 Token 用量已用 ${pct}%（${today.toLocaleString()} / ${limit.toLocaleString()}）`);
+    } else if (pct < 80) { usageNotified80 = false; usageNotified100 = false; }
+  } catch { /* 忽略 */ }
 }
 setInterval(pollHealth, 30000);
 
@@ -796,6 +825,9 @@ function openSessionMenu(e, s) {
     }
   });
   menu.appendChild(Object.assign(document.createElement('div'), { className: 'sep' }));
+  mk('导出 Markdown…', () => exportSessionAs(s, 'md'));
+  mk('导出 HTML…', () => exportSessionAs(s, 'html'));
+  menu.appendChild(Object.assign(document.createElement('div'), { className: 'sep' }));
   mk('删除会话…', async () => {
     if (!(await uiConfirm(`删除会话「${truncate(s.title || s.id, 20)}」？历史不可恢复。`, { danger: true, okText: '删除' }))) return;
     await api(`/api/sessions/${s.id}`, { method: 'DELETE' }).catch((err) => appendNote(`删除失败：${err.message}`, true));
@@ -815,6 +847,63 @@ function assignGroup(sessionId, project) {
   else delete state.groups[sessionId];
   saveGroups();
   refreshSessions();
+}
+
+// ---- 会话导出：Markdown / HTML 单文件（含工具调用摘要与时间线） ----
+function downloadFile(name, content, mime) {
+  const blob = new Blob([content], { type: mime });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+
+async function exportSessionAs(s, format) {
+  try {
+    const { events } = await api(`/api/sessions/${s.id}/events?since=0`);
+    const evs = (events || []).filter((e) => ['user', 'assistant', 'tool_call', 'note'].includes(e.type));
+    const title = (s.title || s.id).replace(/[\\/:*?"<>|]/g, '_');
+    const stamp = new Date().toLocaleString();
+    const toolSummary = (e) => {
+      const d = e.data || {};
+      const name = d.name || d.tool || '';
+      const args = typeof d.args === 'string' ? d.args : JSON.stringify(d.args ?? d.arguments ?? '');
+      return `工具 ${name}(${truncate(String(args).replace(/\s+/g, ' '), 120)})`;
+    };
+    let body;
+    if (format === 'md') {
+      const parts = [`# ${s.title || s.id}`, '', `> 导出于 ${stamp} · 共 ${evs.length} 条事件`, ''];
+      for (const e of evs) {
+        const t = String(e.text ?? '').trim();
+        if (e.type === 'user') parts.push(`## 🙋 用户`, '', t, '');
+        else if (e.type === 'assistant') parts.push(`## 🤖 Agent`, '', t || '（无文本回复）', '');
+        else if (e.type === 'tool_call') parts.push(`> 🔧 ${toolSummary(e)}`, '');
+        else if (e.type === 'note') parts.push(`> ℹ️ ${t}`, '');
+      }
+      body = parts.join('\n');
+      downloadFile(`${title}.md`, body, 'text/markdown;charset=utf-8');
+    } else {
+      const rows = evs.map((e) => {
+        const t = String(e.text ?? '').trim();
+        const cls = e.type === 'user' ? 'user' : e.type === 'assistant' ? 'asst' : e.type === 'tool_call' ? 'tool' : 'note';
+        const label = e.type === 'user' ? '🙋 用户' : e.type === 'assistant' ? '🤖 Agent' : e.type === 'tool_call' ? '🔧 工具调用' : 'ℹ️ 备注';
+        const text = cls === 'tool' ? esc(toolSummary(e)) : esc(t) || '（无文本回复）';
+        return `<div class="m ${cls}"><div class="l">${label}</div><div class="t">${text.replace(/\n/g, '<br>')}</div></div>`;
+      }).join('\n');
+      body = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>${esc(s.title || s.id)}</title><style>` +
+        `body{background:#0d0e10;color:#dfe3ea;font:14px/1.7 "Segoe UI",sans-serif;max-width:860px;margin:0 auto;padding:32px 20px}` +
+        `h1{font-size:20px;border-bottom:1px solid #26282e;padding-bottom:10px}.meta{color:#8a8f98;font-size:12px;margin-bottom:24px}` +
+        `.m{margin:14px 0;padding:12px 16px;border-radius:10px;background:#16181c;border:1px solid #22242a}` +
+        `.m.user{background:#1d2330;border-color:#2c3a5c}.m .l{font-size:11px;color:#8a8f98;margin-bottom:6px}` +
+        `.m.tool .t,.m.note .t{color:#9aa3b2;font-size:12.5px;font-family:Consolas,monospace}` +
+        `</style></head><body><h1>${esc(s.title || s.id)}</h1><div class="meta">导出于 ${stamp} · 共 ${evs.length} 条事件</div>${rows}</body></html>`;
+      downloadFile(`${title}.html`, body, 'text/html;charset=utf-8');
+    }
+    appendNote(`📤 已导出「${s.title || s.id}」为 ${format.toUpperCase()}（${evs.length} 条事件）`);
+  } catch (e) {
+    appendNote('导出失败：' + e.message, true);
+  }
 }
 
 /* ---------------- 主题色 ---------------- */
@@ -1779,27 +1868,57 @@ async function toggleParamsPanel() {
   if (old) { old.remove(); return; }
   const s = state.serverState || {};
   const p = s.params || {};
+  let sessionParams = null;
+  if (state.sessionId) {
+    try { sessionParams = (await api(`/api/sessions/${state.sessionId}/params`)).params; } catch { sessionParams = null; }
+  }
+  const effTemp = sessionParams && typeof sessionParams.temperature === 'number' ? sessionParams.temperature : (typeof p.temperature === 'number' ? p.temperature : 0.4);
+  const effMax = sessionParams && typeof sessionParams.maxTokens === 'number' ? sessionParams.maxTokens : (typeof p.maxTokens === 'number' ? p.maxTokens : '');
   const panel = document.createElement('div');
   panel.id = 'paramsPanel';
   panel.innerHTML =
-    `<div class="modal-title" style="margin-bottom:10px">模型参数</div>` +
+    `<div class="modal-title" style="margin-bottom:10px">模型参数${state.sessionId ? ' <span class="dim" style="font-size:11px">（本会话有独立覆盖时以蓝字标记）</span>' : ''}</div>` +
+    (sessionParams ? `<div class="pc-empty" style="padding:0 0 6px">🎛 本会话正在使用独立参数${typeof sessionParams.temperature === 'number' ? ` · temperature ${sessionParams.temperature}` : ''}${typeof sessionParams.maxTokens === 'number' ? ` · maxTokens ${sessionParams.maxTokens}` : ''}</div>` : '') +
     `<div class="form-row"><label>temperature（随机性，0–1）</label>` +
-    `<div style="display:flex;align-items:center;gap:10px"><input type="range" id="ppTemp" min="0" max="1" step="0.1" value="${typeof p.temperature === 'number' ? p.temperature : 0.4}" style="flex:1" /><b id="ppTempV" style="font-family:var(--mono);min-width:32px">${typeof p.temperature === 'number' ? p.temperature : 0.4}</b></div></div>` +
-    `<div class="form-row"><label>max tokens（留空 = 模型默认）</label><input id="ppMax" type="number" min="1" step="128" placeholder="默认" value="${typeof p.maxTokens === 'number' ? p.maxTokens : ''}" /></div>` +
-    `<div class="ne-foot"><button class="pbtn" id="ppCancel">取消</button><button class="pbtn accent" id="ppSave">保存并生效</button></div>`;
+    `<div style="display:flex;align-items:center;gap:10px"><input type="range" id="ppTemp" min="0" max="1" step="0.1" value="${effTemp}" style="flex:1" /><b id="ppTempV" style="font-family:var(--mono);min-width:32px">${effTemp}</b></div></div>` +
+    `<div class="form-row"><label>max tokens（留空 = 模型默认）</label><input id="ppMax" type="number" min="1" step="128" placeholder="默认" value="${effMax}" /></div>` +
+    `<div class="ne-foot" style="display:flex;gap:8px">` +
+    `<button class="pbtn" id="ppCancel">取消</button>` +
+    (state.sessionId ? `<button class="pbtn" id="ppSaveSession">保存为本会话参数</button>` : '') +
+    (state.sessionId && sessionParams ? `<button class="pbtn danger" id="ppClearSession">清除会话覆盖</button>` : '') +
+    `<button class="pbtn accent" id="ppSave">保存为全局默认</button></div>`;
   $('composerWrap').appendChild(panel);
   const temp = panel.querySelector('#ppTemp');
   temp.addEventListener('input', () => { panel.querySelector('#ppTempV').textContent = temp.value; });
-  panel.querySelector('#ppCancel').onclick = () => panel.remove();
-  panel.querySelector('#ppSave').onclick = async () => {
+  const readParams = () => {
     const maxV = panel.querySelector('#ppMax').value.trim();
+    return { temperature: Number(temp.value), maxTokens: maxV ? Number(maxV) : null };
+  };
+  panel.querySelector('#ppCancel').onclick = () => panel.remove();
+  const sessBtn = panel.querySelector('#ppSaveSession');
+  if (sessBtn) sessBtn.onclick = async () => {
+    try {
+      await api(`/api/sessions/${state.sessionId}/params`, { method: 'POST', body: JSON.stringify({ params: readParams() }) });
+      panel.remove();
+      appendNote('🎛 本会话参数已生效（不影响其他会话与全局默认）');
+    } catch (e) { alert('保存失败：' + e.message); }
+  };
+  const clrBtn = panel.querySelector('#ppClearSession');
+  if (clrBtn) clrBtn.onclick = async () => {
+    try {
+      await api(`/api/sessions/${state.sessionId}/params`, { method: 'POST', body: JSON.stringify({ params: null }) });
+      panel.remove();
+      appendNote('🎛 已清除会话覆盖，恢复跟随全局默认');
+    } catch (e) { alert('操作失败：' + e.message); }
+  };
+  panel.querySelector('#ppSave').onclick = async () => {
     try {
       await api('/api/settings', {
         method: 'POST',
-        body: JSON.stringify({ params: { temperature: Number(temp.value), maxTokens: maxV ? Number(maxV) : null } }),
+        body: JSON.stringify({ params: readParams() }),
       });
       panel.remove();
-      appendNote('🎛 模型参数已生效');
+      appendNote('🎛 全局模型参数已生效');
       loadState();
     } catch (e) {
       alert('保存失败：' + e.message);

@@ -142,6 +142,25 @@ export class SessionStore {
     await writeFile(this.fileOf(sessionId), events.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf8');
   }
 
+  /** 会话级模型参数（首行 params 字段；null = 跟随全局设置） */
+  async getParams(sessionId: string): Promise<{ temperature?: number; maxTokens?: number | null } | null> {
+    const events = await this.read(sessionId).catch(() => [] as SessionEvent[]);
+    const first = events[0] as Record<string, unknown> | undefined;
+    const p = first?.params as { temperature?: number; maxTokens?: number | null } | undefined;
+    return p && typeof p === 'object' ? p : null;
+  }
+
+  /** 设置会话级模型参数（改写首行 params 字段；传 null 清除） */
+  async setParams(sessionId: string, params: { temperature?: number; maxTokens?: number | null } | null): Promise<void> {
+    const events = await this.read(sessionId);
+    if (events.length === 0) throw new Error(`会话不存在：${sessionId}`);
+    const first = { ...(events[0] as Record<string, unknown>) };
+    if (params) first.params = params;
+    else delete first.params;
+    events[0] = first as SessionEvent;
+    await writeFile(this.fileOf(sessionId), events.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf8');
+  }
+
   /** 截断重发：丢弃 seq >= beforeSeq 的全部事件，返回保留条数（编辑消息后重发用） */
   async truncateTo(sessionId: string, beforeSeq: number): Promise<number> {
     if (!Number.isFinite(beforeSeq) || beforeSeq < 2) {
