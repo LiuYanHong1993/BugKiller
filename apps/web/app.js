@@ -3533,28 +3533,64 @@ function renderSettingsPage() {
 
   // 长期记忆管理
   const memCard = pageCard('长期记忆', 'agent 通过 memory_save 保存的持久记忆（MCP memory 服务）',
-    '<button class="pbtn accent" id="memAdd">＋ 添加记忆</button><button class="pbtn" id="memRefresh">刷新</button>');
+    '<button class="pbtn" id="memDedup">去重检测</button><button class="pbtn accent" id="memAdd">＋ 添加记忆</button><button class="pbtn" id="memRefresh">刷新</button>');
   const memBody = memCard.querySelector('.pc-body');
   stream.appendChild(memCard);
   let memRecords = [];
   let memKw = '';
+  let memProj = ''; // 项目筛选（'' = 全部）
+  const normMem = (s) => String(s ?? '').toLowerCase().replace(/[\s，。、,.;.:：""''"'\-—_!！?？]/g, '');
+  const memProjOf = (r) => (r.tags || []).find((t) => t.startsWith('项目:'));
+  const memProjects = () => [...new Set(memRecords.map(memProjOf).filter(Boolean))].sort();
+  const pinnedKey = (r) => normMem(r.content).slice(0, 80);
+  const loadPins = () => { try { return new Set(JSON.parse(localStorage.getItem('myagentMemPins') || '[]')); } catch { return new Set(); } };
+  const savePins = (set) => { try { localStorage.setItem('myagentMemPins', JSON.stringify([...set])); } catch { /* ignore */ } };
   const drawMem = () => {
-    const list = memRecords.filter((r) => !memKw || String(r.content).toLowerCase().includes(memKw));
+    const pins = loadPins();
+    const projs = memProjects();
+    const list = memRecords
+      .map((r, idx) => ({ r, idx }))
+      .filter(({ r }) => {
+        if (memKw && !String(r.content).toLowerCase().includes(memKw)) return false;
+        if (memProj === '__none__') return !memProjOf(r);
+        if (memProj) return memProjOf(r) === memProj;
+        return true;
+      })
+      .sort((a, b) => (pins.has(pinnedKey(b.r)) ? 1 : 0) - (pins.has(pinnedKey(a.r)) ? 1 : 0));
     memBody.innerHTML =
-      `<div class="form-row"><input id="memKw" placeholder="搜索记忆内容…" value="${esc(memKw)}" /></div>` +
+      `<div class="form-row" style="display:flex;gap:8px"><input id="memKw" placeholder="搜索记忆内容…" value="${esc(memKw)}" style="flex:1" />` +
+      `<select id="memProjSel" style="width:130px"><option value="">全部项目</option>${projs.map((p) => `<option value="${esc(p)}" ${memProj === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}${memRecords.some((r) => !memProjOf(r)) ? '<option value="__none__">未分组</option>' : ''}</select></div>` +
       (list.length ? '' : `<div class="pc-empty">${memRecords.length ? '无匹配记忆' : '还没有任何记忆 —— agent 用 memory_save 保存，或点右上手工添加'}</div>`);
-    for (const r of list) {
+    for (const { r } of list) {
       const row = document.createElement('div');
       row.className = 'prow';
+      const pin = pins.has(pinnedKey(r));
+      const proj = memProjOf(r);
       row.innerHTML =
-        `<span class="prow-t" style="flex:1;min-width:0;white-space:normal">${esc(String(r.content))}${r.tags && r.tags.length ? ` <span class="dim">[${esc(r.tags.join(','))}]</span>` : ''}</span>` +
+        `<span class="prow-t" style="flex:1;min-width:0;white-space:normal">${pin ? '📌 ' : ''}${esc(String(r.content))}${r.tags && r.tags.length ? ` <span class="dim">[${esc(r.tags.filter((t) => !t.startsWith('项目:')).join(','))}]</span>` : ''}${proj ? ` <span style="color:var(--accent);font-size:11px">${esc(proj)}</span>` : ''}</span>` +
         `<span class="prow-time">${esc(String(r.ts || '').slice(0, 16).replace('T', ' '))}</span>` +
-        `<span class="prow-ops"><button class="pbtn" data-edit>编辑</button><button class="pbtn danger" data-del>删除</button></span>`;
+        `<span class="prow-ops"><button class="pbtn" data-pin title="置顶常用记忆">${pin ? '取消置顶' : '置顶'}</button><button class="pbtn" data-proj title="归属到某个项目（以标签形式保存）">归属</button><button class="pbtn" data-edit>编辑</button><button class="pbtn danger" data-del>删除</button></span>`;
       memBody.appendChild(row);
+      row.querySelector('[data-pin]').onclick = () => {
+        const set = loadPins();
+        const k = pinnedKey(r);
+        if (set.has(k)) set.delete(k); else set.add(k);
+        savePins(set);
+        drawMem();
+      };
+      row.querySelector('[data-proj]').onclick = () => {
+        const name = prompt('归属到项目（留空 = 移出项目）：', proj ? proj.replace('项目:', '') : '');
+        if (name === null) return;
+        const tags = (r.tags || []).filter((t) => !t.startsWith('项目:'));
+        if (name.trim()) tags.push('项目:' + name.trim());
+        api('/api/memory/update', { method: 'POST', body: JSON.stringify({ i: r.i, content: r.content, tags }) })
+          .then(loadMem)
+          .catch((e) => alert('保存失败：' + e.message));
+      };
       row.querySelector('[data-edit]').onclick = () => {
         const nt = prompt('编辑记忆内容：', String(r.content));
         if (nt === null || !nt.trim() || nt.trim() === r.content) return;
-        api('/api/memory/update', { method: 'POST', body: JSON.stringify({ i: r.i, content: nt.trim() }) })
+        api('/api/memory/update', { method: 'POST', body: JSON.stringify({ i: r.i, content: nt.trim(), tags: r.tags || [] }) })
           .then(loadMem)
           .catch((e) => alert('保存失败：' + e.message));
       };
@@ -3567,6 +3603,8 @@ function renderSettingsPage() {
     }
     const kw = memBody.querySelector('#memKw');
     if (kw) kw.addEventListener('input', (e) => { memKw = e.target.value.trim().toLowerCase(); drawMem(); const k2 = memBody.querySelector('#memKw'); if (k2) { k2.focus(); k2.setSelectionRange(k2.value.length, k2.value.length); } });
+    const sel = memBody.querySelector('#memProjSel');
+    if (sel) sel.onchange = (e) => { memProj = e.target.value; drawMem(); };
   };
   const loadMem = async () => {
     try {
@@ -3577,6 +3615,34 @@ function renderSettingsPage() {
     }
   };
   memCard.querySelector('#memRefresh').onclick = loadMem;
+  memCard.querySelector('#memDedup').onclick = async () => {
+    // 去重：完全相同（忽略空白/标点/大小写）或互相包含（短条 ≥12 字）视为重复，保留最新一条
+    const groups = new Map();
+    memRecords.forEach((r, i) => {
+      const key = normMem(r.content);
+      if (!key) return;
+      for (const [k, arr] of groups) {
+        if (k.includes(key) || key.includes(k)) { arr.push({ i, r }); return; }
+      }
+      groups.set(key, [{ i, r }]);
+    });
+    const dupGroups = [...groups.values()].filter((g) => g.length > 1);
+    if (!dupGroups.length) { appendNote('🧠 未发现重复记忆'); return; }
+    const toDelete = [];
+    let msg = `发现 ${dupGroups.length} 组重复记忆：\n`;
+    for (const g of dupGroups) {
+      const keep = g[g.length - 1]; // 保留最新
+      msg += `\n· 「${truncate(String(keep.r.content), 30)}」（保留第 ${keep.i + 1} 条）`;
+      for (const d of g.slice(0, -1)) { toDelete.push(d.i); msg += `\n  ↳ 删除第 ${d.i + 1} 条：「${truncate(String(d.r.content), 30)}」`; }
+    }
+    msg += `\n\n确认删除这 ${toDelete.length} 条旧重复项？（从后往前删，避免索引漂移）`;
+    if (!(await uiConfirm(msg, { title: '记忆去重', okText: '一键去重' }))) return;
+    for (const i of toDelete.sort((a, b) => b - a)) {
+      await api('/api/memory/delete', { method: 'POST', body: JSON.stringify({ i }) }).catch(() => {});
+    }
+    appendNote(`🧠 已去重：删除 ${toDelete.length} 条重复记忆`);
+    loadMem();
+  };
   memCard.querySelector('#memAdd').onclick = () => {
     const f = memCard.querySelector('.mem-form') || document.createElement('div');
     if (memCard.querySelector('.mem-form')) { f.remove(); return; }
