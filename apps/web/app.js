@@ -827,6 +827,24 @@ function openSessionMenu(e, s) {
   menu.appendChild(Object.assign(document.createElement('div'), { className: 'sep' }));
   mk('导出 Markdown…', () => exportSessionAs(s, 'md'));
   mk('导出 HTML…', () => exportSessionAs(s, 'html'));
+  mk('生成工作流草稿…', async () => {
+    try {
+      const { events } = await api(`/api/sessions/${s.id}/events?since=0`);
+      const userTurns = (events || []).filter((e) => e.type === 'user' && String(e.text || '').trim());
+      if (userTurns.length < 2) { appendNote('生成工作流需要至少 2 轮用户提问（把多轮提问转成顺序步骤）', true); return; }
+      const def = {
+        name: `${(s.title || s.id).slice(0, 30)}（工作流草稿）`,
+        steps: userTurns.slice(-8).map((e, i) => {
+          const id = `s${i + 1}`;
+          const step = { id, prompt: String(e.text).trim().slice(0, 2000) };
+          if (i > 0) step.dependsOn = [`s${i}`];
+          return step;
+        }),
+      };
+      downloadFile(`${(s.title || s.id).replace(/[\\/:*?"<>|]/g, '_')}.workflow.json`, JSON.stringify(def, null, 2), 'application/json');
+      appendNote(`🔗 已生成工作流草稿（${def.steps.length} 个顺序步骤）—— 可在 办公套件 → 工作流 粘贴运行`);
+    } catch (e) { appendNote('生成失败：' + e.message, true); }
+  });
   menu.appendChild(Object.assign(document.createElement('div'), { className: 'sep' }));
   mk('删除会话…', async () => {
     if (!(await uiConfirm(`删除会话「${truncate(s.title || s.id, 20)}」？历史不可恢复。`, { danger: true, okText: '删除' }))) return;
