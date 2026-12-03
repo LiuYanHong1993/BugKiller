@@ -3822,6 +3822,20 @@ function renderSettingsPage() {
   };
   drawUsage();
 
+  // ---- 全局偏好 ----
+  const prefCard = pageCard('全局偏好', '每行一条，注入 agent 的系统提示（所有会话生效）；如：始终用中文回复 / 代码注释要详细 / 不要使用 emoji');
+  const prefBody = prefCard.querySelector('.pc-body');
+  prefBody.innerHTML =
+    `<div class="form-row"><textarea id="prefText" rows="5" placeholder="每行一条偏好，如：&#10;始终用中文回复&#10;解释要简洁，先给结论&#10;代码必须带注释">${esc(s.preferences || '')}</textarea></div>` +
+    `<div class="ne-foot"><button class="pbtn accent" id="prefSave">保存偏好</button></div>`;
+  stream.appendChild(prefCard);
+  prefBody.querySelector('#prefSave').onclick = async () => {
+    try {
+      await api('/api/settings', { method: 'POST', body: JSON.stringify({ preferences: prefBody.querySelector('#prefText').value }) });
+      appendNote('🧭 全局偏好已保存（下一个回合起生效）');
+    } catch (e) { alert('保存失败：' + e.message); }
+  };
+
   // ---- 全局审批规则 ----
   const arCard = pageCard('审批规则', '勾选「全局总是允许」的工具在此列出：跨会话直接放行，不再弹审批卡', '<button class="pbtn" id="arRefresh">刷新</button>');
   stream.appendChild(arCard);

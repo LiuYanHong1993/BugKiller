@@ -145,6 +145,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
     },
     providers: [] as Array<{ name: string; baseUrl: string; model: string }>,
     remote: false,
+    preferences: '',
   };
   deps.provider.setVision(deps.vision ?? null);
 
@@ -243,7 +244,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
     await writeFile(
       resolve(dir, 'kernel-settings.json'),
       JSON.stringify(
-        { baseUrl: cfg.baseUrl, model: cfg.model, autoApprove: runtime.autoApprove, mode: runtime.mode, vision: runtime.vision, params: runtime.params, tokenDailyLimit: runtime.tokenDailyLimit, providers: runtime.providers, remote: runtime.remote },
+        { baseUrl: cfg.baseUrl, model: cfg.model, autoApprove: runtime.autoApprove, mode: runtime.mode, vision: runtime.vision, params: runtime.params, tokenDailyLimit: runtime.tokenDailyLimit, providers: runtime.providers, remote: runtime.remote, preferences: runtime.preferences },
         null,
         2,
       ),
@@ -394,6 +395,8 @@ export function startServer(deps: ServerDeps): Promise<string> {
         }
         // 局域网远程访问开关（重启内核后生效：绑定 0.0.0.0；token 仍为唯一凭证）
         if (typeof body?.remote === 'boolean') runtime.remote = body.remote;
+        // 全局偏好（自由文本，每行一条；注入每个回合的系统提示）
+        if (typeof body?.preferences === 'string') runtime.preferences = body.preferences.slice(0, 2000);
         // 持久化（apiKey 除外 —— 零落盘）
         await persistSettings().catch(() => {});
         void probeModel(); // 端点/模型可能变了 → 立即重探
@@ -506,7 +509,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
               sessionId,
               signal: ac.signal,
               maxHistoryMessages: 40,
-              extraSystem: skills.activePrompt() || undefined,
+              extraSystem: [runtime.preferences.trim(), skills.activePrompt()].filter(Boolean).join('\n\n') || undefined,
               toolWhitelist: skills.activeWhitelist(),
               temperature: await sessionTemperature(sessionId),
               planMode: body?.planMode === true,
@@ -1392,7 +1395,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
         ctx: turnCtx,
         sessionId,
         maxHistoryMessages: 40,
-        extraSystem: skills.activePrompt() || undefined,
+        extraSystem: [runtime.preferences.trim(), skills.activePrompt()].filter(Boolean).join('\n\n') || undefined,
         toolWhitelist: skills.activeWhitelist(),
       });
       json(res, 200, { reply, rounds });
