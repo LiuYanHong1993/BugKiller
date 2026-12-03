@@ -3465,6 +3465,8 @@ async function send() {
         } else if (evName === 'tool_call' || evName === 'tool_result' || evName === 'approval_request' || evName === 'approval_decision' || evName === 'note' || evName === 'compaction') {
           if (typeof data.seq === 'number') state.lastSeq = Math.max(state.lastSeq, data.seq);
           renderEvent({ type: evName, ...data });
+          // 流式期间轮询短路（state.sending）→ 审批卡 actions 注入只能在这里触发
+          if (evName === 'approval_request') void renderPendingApprovals();
           if (evName === 'tool_result' && data.preview && String(data.preview).includes('计划已更新')) loadTodos();
         }
       }
