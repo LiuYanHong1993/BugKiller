@@ -3393,7 +3393,15 @@ async function send() {
           streamText += String(data.text ?? '');
           scheduleRender();
         } else if (evName === 'user') {
-          if (typeof data.seq === 'number') state.lastSeq = Math.max(state.lastSeq, data.seq);
+          if (typeof data.seq === 'number') {
+            state.lastSeq = Math.max(state.lastSeq, data.seq);
+            // 回填 seq 到本地预渲染的 user 消息（检查点回退按钮依赖 seq）
+            const t = state.currentTurn;
+            if (t && !t.dataset.userSeq) {
+              t.dataset.userSeq = String(data.seq);
+              t.dataset.userText = state.pendingUserText || '';
+            }
+          }
         } else if (evName === 'assistant') {
           if (typeof data.seq === 'number') state.lastSeq = Math.max(state.lastSeq, data.seq);
           if (data.withToolCalls) {

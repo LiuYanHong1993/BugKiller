@@ -647,7 +647,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
         const wsRoot = await getWorkspaceRoot(sessionId);
         let restored: string[] = [];
         try {
-          const r = await rollbackToCheckpoint(wsRoot, resolve(deps.workspaceRoot, 'data', 'sandbox-journal'), sessionId, checkpointTs);
+          const r = await rollbackToCheckpoint(wsRoot, resolve(deps.workspaceRoot, 'data', 'sandbox'), sessionId, checkpointTs);
           restored = r.restored;
         } catch (err) {
           deps.log(`[checkpoint] 工作区回滚失败：${(err as Error).message}`);
