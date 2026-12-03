@@ -899,11 +899,28 @@ function openSplitDrawer() {
   const choose = () => {
     api('/api/sessions').then(({ sessions }) => {
       const live = (sessions || []).filter((x) => !x.archived && x.id !== state.sessionId);
-      const names = live.map((x, i) => `${i + 1}. ${truncate(x.title || x.id, 40)}`).join('\n');
-      const pick = prompt(`盯梢哪个会话？（输入序号）\n\n${names}`);
-      const n = Number(pick);
-      if (!pick || !Number.isInteger(n) || n < 1 || n > live.length) return;
-      startWatch(live[n - 1]);
+      if (!live.length) { appendNote('没有其他活跃会话可盯梢', true); return; }
+      const mask = document.createElement('div');
+      mask.className = 'modal-mask';
+      mask.innerHTML =
+        `<div class="modal-box" style="max-width:460px;width:92%;padding:0;overflow:hidden">` +
+        `<div style="padding:14px 16px 8px;font-weight:700;font-size:13px">⧉ 选择要盯梢的会话</div>` +
+        `<div id="splPick" style="max-height:52vh;overflow-y:auto"></div>` +
+        `<div style="padding:8px 12px 12px;text-align:right"><button class="pbtn" id="splPickCancel">取消</button></div></div>`;
+      document.body.appendChild(mask);
+      mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
+      mask.querySelector('#splPickCancel').onclick = () => mask.remove();
+      const box = mask.querySelector('#splPick');
+      for (const s of live) {
+        const row = document.createElement('div');
+        row.className = 'cp-item';
+        row.style.display = 'flex';
+        row.style.justifyContent = 'space-between';
+        row.style.alignItems = 'center';
+        row.innerHTML = `<span>${esc(truncate(s.title || s.id, 36))}</span><span style="color:var(--muted);font-size:11px">盯梢 →</span>`;
+        row.onclick = () => { mask.remove(); startWatch(s); };
+        box.appendChild(row);
+      }
     }).catch((e) => alert(e.message));
   };
 
