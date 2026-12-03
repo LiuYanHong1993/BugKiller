@@ -3085,12 +3085,15 @@ async function renderPendingApprovals() {
       actions.querySelector('.allow').onclick = (e) => {
         e.stopPropagation();
         const cb = card.querySelector('[data-remember]');
-        decide(p.id, true, cb && cb.checked ? p.tool : undefined);
+        const cbg = card.querySelector('[data-remember-global]');
+        const rememberTool = cbg && cbg.checked ? p.tool : (cb && cb.checked ? p.tool : undefined);
+        const scope = cbg && cbg.checked ? 'global' : 'session';
+        decide(p.id, true, rememberTool, scope);
       };
       actions.querySelector('.deny').onclick = (e) => { e.stopPropagation(); decide(p.id, false); };
       const remember = document.createElement('label');
       remember.className = 'remember';
-      remember.innerHTML = `<input type="checkbox" data-remember="${esc(p.tool)}" /> 本会话总是允许`;
+      remember.innerHTML = `<input type="checkbox" data-remember="${esc(p.tool)}" /> 本会话总是允许 <input type="checkbox" data-remember-global="${esc(p.tool)}" /> 全局总是允许（跨会话，设置页可撤销）`;
       actions.insertBefore(remember, actions.querySelector('.deny'));
       card.insertBefore(actions, card.querySelector('.verdict'));
       scrollBottom();
@@ -3098,11 +3101,11 @@ async function renderPendingApprovals() {
   }
 }
 
-async function decide(id, approved, rememberTool) {
+async function decide(id, approved, rememberTool, scope) {
   try {
     await api(`/api/approvals/${id}/decision`, {
       method: 'POST',
-      body: JSON.stringify({ approved, rememberTool, sessionId: state.sessionId }),
+      body: JSON.stringify({ approved, rememberTool, rememberScope: scope || 'session', sessionId: state.sessionId }),
     });
   } catch (e) {
     appendNote(`审批提交失败：${e.message}`, true);
@@ -3802,6 +3805,32 @@ function renderSettingsPage() {
     }
   };
   drawUsage();
+
+  // ---- 全局审批规则 ----
+  const arCard = pageCard('审批规则', '勾选「全局总是允许」的工具在此列出：跨会话直接放行，不再弹审批卡', '<button class="pbtn" id="arRefresh">刷新</button>');
+  stream.appendChild(arCard);
+  const arBody = arCard.querySelector('.pc-body');
+  const drawRules = async () => {
+    arBody.innerHTML = '<div class="pc-empty">读取中…</div>';
+    let tools = [];
+    try { tools = (await api('/api/approval-rules')).tools || []; } catch (e) { arBody.innerHTML = `<div class="pc-empty">读取失败：${esc(e.message)}</div>`; return; }
+    arBody.innerHTML = tools.length ? '' : '<div class="pc-empty">暂无全局规则 —— 审批卡勾选「全局总是允许」后会出现在这里</div>';
+    for (const t of tools) {
+      const row = document.createElement('div');
+      row.className = 'prow';
+      row.innerHTML =
+        `<span class="prow-t">🛡 ${esc(t)}</span>` +
+        `<span class="prow-time">所有会话直接放行</span>` +
+        `<span class="prow-ops"><button class="pbtn danger" data-revoke>撤销</button></span>`;
+      arBody.appendChild(row);
+      row.querySelector('[data-revoke]').onclick = async () => {
+        if (!(await uiConfirm(`撤销工具「${t}」的全局放行规则？之后该工具会重新弹审批卡。`, { title: '撤销规则', okText: '撤销' }))) return;
+        api('/api/approval-rules/revoke', { method: 'POST', body: JSON.stringify({ tool: t }) }).then(drawRules).catch((e) => alert(e.message));
+      };
+    }
+  };
+  drawRules();
+  arCard.querySelector('#arRefresh').onclick = drawRules;
 
   // ---- 版本与更新 ----
   const updCard = pageCard('版本与更新', '检查 GitHub Releases 新版本；发现新版可一键下载并验签安装',

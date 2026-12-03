@@ -64,6 +64,24 @@ export function startServer(deps: ServerDeps): Promise<string> {
   const histories = new Map<string, ChatMessage[]>();
   const aborts = new Map<string, AbortController>(); // sessionId -> 进行中回合的中止器
   const allowlist = new Map<string, Set<string>>(); // sessionId -> 已记忆放行的工具（审批记忆）
+
+  // 全局审批规则：勾选「全局总是允许」的工具跨会话持久放行（data/approval-rules.json）
+  const approvalRulesFile = resolve(deps.workspaceRoot, 'data', 'approval-rules.json');
+  const globalApprovalTools = new Set<string>(
+    (() => {
+      try {
+        const j = JSON.parse(readFileSync(approvalRulesFile, 'utf8')) as { tools?: string[] };
+        return Array.isArray(j.tools) ? j.tools : [];
+      } catch {
+        return [];
+      }
+    })(),
+  );
+  const saveApprovalRules = (): void => {
+    mkdir(resolve(deps.workspaceRoot, 'data'), { recursive: true })
+      .then(() => writeFile(approvalRulesFile, JSON.stringify({ tools: [...globalApprovalTools] }, null, 2), 'utf8'))
+      .catch(() => { /* 忽略保存失败 */ });
+  };
   let jobs: JobStore | null = null; // 定时任务（listen 后初始化）
   const sandboxPolicy = loadSandboxPolicy(resolve(deps.workspaceRoot, 'policy'));
     const sandboxes = new Map<string, SandboxSession>();
@@ -578,14 +596,35 @@ export function startServer(deps: ServerDeps): Promise<string> {
           return json(res, 200, { ok: true, forced: 'read-only' });
         }
         const ok = deps.broker.decide(m[1]!, body?.approved === true);
-        // 审批记忆：勾选「总是允许」→ 本会话内该工具后续直接放行
+        // 审批记忆：勾选「总是允许」→ 本会话内该工具后续直接放行；勾选「全局」→ 跨会话持久放行
         if (ok && body?.approved === true && typeof body?.rememberTool === 'string' && body.rememberTool) {
-          if (!allowlist.has(String(body.sessionId))) allowlist.set(String(body.sessionId), new Set());
-          allowlist.get(String(body.sessionId))!.add(String(body.rememberTool));
+          if (body?.rememberScope === 'global') {
+            globalApprovalTools.add(String(body.rememberTool));
+            saveApprovalRules();
+            deps.log(`[审批] 全局规则：${body.rememberTool} 已跨会话放行`);
+          } else {
+            if (!allowlist.has(String(body.sessionId))) allowlist.set(String(body.sessionId), new Set());
+            allowlist.get(String(body.sessionId))!.add(String(body.rememberTool));
+          }
         }
         return ok ? json(res, 200, { ok: true }) : json(res, 404, { error: '审批不存在或已处理' });
       }
 
+      // ---- 全局审批规则管理 ----
+      if (pathname === '/api/approval-rules' && req.method === 'GET') {
+        return json(res, 200, { tools: [...globalApprovalTools] });
+      }
+      if (pathname === '/api/approval-rules/revoke' && req.method === 'POST') {
+        const body = await readJson(req);
+        const tool = String(body?.tool ?? '');
+        if (!tool) return json(res, 400, { error: 'tool 不能为空' });
+        globalApprovalTools.delete(tool);
+        saveApprovalRules();
+        deps.log(`[审批] 全局规则已撤销：${tool}`);
+        return json(res, 200, { ok: true, tools: [...globalApprovalTools] });
+      }
+
+      // ---- 全局审批规则管理 end ----
       m = pathname.match(/^\/api\/sandbox\/rollback$/);
       if (m && req.method === 'POST') {
         const body = await readJson(req);
@@ -1268,6 +1307,12 @@ export function startServer(deps: ServerDeps): Promise<string> {
           const evd = await deps.store.append(sessionId, 'approval_decision', { approved: false, auto: true, reason: 'read-only' });
           emit?.('approval_decision', evd as unknown as Record<string, unknown>);
           return false;
+        }
+        // 全局审批规则：跨会话持久放行的工具直接通过（不含写敏感操作豁免——规则由用户显式添加）
+        if (globalApprovalTools.has(req.tool)) {
+          const ev0 = await deps.store.append(sessionId, 'approval_decision', { approved: true, globalRule: true, tool: req.tool });
+          emit?.('approval_decision', ev0 as unknown as Record<string, unknown>);
+          return true;
         }
         // 审批记忆：本会话已允许过的工具直接放行
         if (allowlist.get(sessionId)?.has(req.tool)) {
