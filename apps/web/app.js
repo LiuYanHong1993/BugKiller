@@ -2699,6 +2699,7 @@ function appendUser(text, ts, seq) {
   block.innerHTML = `<div class="ut">${esc(text ?? '')}</div>` +
     `<div class="u-meta"><span class="u-time">${fmtClock(ts)}</span>` +
     `<button class="copy-btn" type="button" data-edit title="编辑并重发">${icon('pencil', 12)}</button>` +
+    `<button class="copy-btn" type="button" data-cp title="回退到此检查点（对话截断 + 工作区文件回滚）">⏪</button>` +
     `<button class="copy-btn" type="button" data-quote title="引用这条消息">${icon('quote', 12)}</button>` +
     `<button class="copy-btn" type="button" data-copy title="复制">${icon('copy', 12)}</button></div>`;
   block.querySelector('[data-quote]').onclick = () => quoteIntoInput(text || '');
@@ -2721,6 +2722,21 @@ function appendUser(text, ts, seq) {
       banner.style.display = 'flex';
       banner.dataset.seq = String(seq);
       banner.firstChild && (banner.firstChild.textContent = `✎ 正在编辑第 ${seq} 条消息（发送后其后的内容将被替换）`);
+    }
+  };
+  // 检查点回退：对话截断到该消息之前 + 工作区回滚 agent 在其后的全部写入
+  block.querySelector('[data-cp]').onclick = async () => {
+    if (!seq) { appendNote('该消息没有检查点信息（可能是历史导入会话）', true); return; }
+    if (!(await uiConfirm(
+      `回退到第 ${seq} 条消息的检查点？\n\n· 这条消息及其后的对话将被截断\n· agent 在其之后写入的工作区文件将恢复到检查点时刻\n\n（不可撤销，建议先导出备份）`,
+      { title: '检查点回退', danger: true, okText: '回退' },
+    ))) return;
+    try {
+      const r = await api(`/api/sessions/${state.sessionId}/checkpoint`, { method: 'POST', body: JSON.stringify({ seq }) });
+      appendNote(`⏪ 已回退：对话保留 ${r.kept} 条，工作区恢复 ${r.restored.length} 个文件${r.restored.length ? '：' + r.restored.join('、') : ''}`);
+      await openSession(state.sessionId, state.sessionTitle, { skipWelcome: true });
+    } catch (e) {
+      appendNote('检查点回退失败：' + e.message, true);
     }
   };
   turn.appendChild(block);

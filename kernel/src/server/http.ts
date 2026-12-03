@@ -18,7 +18,7 @@ import type { PolicyConfig } from '../policy.ts';
 import type { ApprovalBroker } from './approvals.ts';
 import { runTurn, runTurnStream } from '../agent/loop.ts';
 import { buildSystemPrompt } from '../agent/system-prompt.ts';
-import { SandboxSession, assertGuardedPath, assertSizeOk, rollbackFile } from '../sandbox/session.ts';
+import { SandboxSession, assertGuardedPath, assertSizeOk, rollbackFile, rollbackToCheckpoint } from '../sandbox/session.ts';
 import { logTail, logClear } from './logbuf.ts';
 import { WorkflowEngine } from '../../../workflow/src/engine.ts';
 import { loadSandboxPolicy } from '../sandbox/policy.ts';
@@ -625,6 +625,35 @@ export function startServer(deps: ServerDeps): Promise<string> {
       }
 
       // ---- 全局审批规则管理 end ----
+      // 检查点回退：对话截断到指定 user 消息之前 + 工作区回滚掉该消息之后的所有写入
+      m = pathname.match(/^\/api\/sessions\/([A-Za-z0-9-]+)\/checkpoint$/);
+      if (m && req.method === 'POST') {
+        const body = await readJson(req);
+        const seq = Number(body?.seq);
+        if (!Number.isFinite(seq) || seq < 2) return json(res, 400, { error: 'seq 需 ≥ 2' });
+        const sessionId = m[1]!;
+        const evs = await deps.store.read(sessionId).catch(() => []);
+        const target = evs.find((e) => e.seq === seq);
+        if (!target || target.type !== 'user') return json(res, 404, { error: '检查点不存在（需要一条 user 消息）' });
+        const checkpointTs = String(target.ts ?? '');
+        // ① 工作区回滚：该消息之后 agent 的所有写入恢复到检查点时刻
+        const wsRoot = await getWorkspaceRoot(sessionId);
+        let restored: string[] = [];
+        try {
+          const r = await rollbackToCheckpoint(wsRoot, resolve(deps.workspaceRoot, 'data', 'sandbox-journal'), sessionId, checkpointTs);
+          restored = r.restored;
+        } catch (err) {
+          deps.log(`[checkpoint] 工作区回滚失败：${(err as Error).message}`);
+        }
+        // ② 对话截断：丢弃该消息及其后的全部事件
+        const kept = await deps.store.truncateTo(sessionId, seq);
+        sandboxes.delete(sessionId); // 回滚后重建沙箱账本
+        const evn = await deps.store.append(sessionId, 'note', {
+          text: `⏪ 已回退到检查点（第 ${seq} 条消息之前）：对话截断，工作区恢复 ${restored.length} 个文件`,
+        });
+        return json(res, 200, { ok: true, kept, restored });
+      }
+
       m = pathname.match(/^\/api\/sandbox\/rollback$/);
       if (m && req.method === 'POST') {
         const body = await readJson(req);

@@ -125,6 +125,59 @@ function stamp(): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
+/** 检查点回滚：恢复 journal 中 ts >= beforeTs 的全部写入到「检查点时刻」的状态。
+ *  对每个被写的路径：取 ts < beforeTs 的最后一条 preimage 恢复；无 → 说明检查点前不存在该文件，删除。
+ *  返回 { restored: 路径列表, scanned: 账本扫描条数 } */
+export async function rollbackToCheckpoint(
+  workspaceRoot: string,
+  journalDir: string,
+  journalId: string,
+  beforeTs: string,
+): Promise<{ restored: string[]; scanned: number }> {
+  const file = join(journalDir, journalId, 'preimages.jsonl');
+  let text = '';
+  try {
+    text = await readFile(file, 'utf8');
+  } catch {
+    return { restored: [], scanned: 0 };
+  }
+  const before = Date.parse(beforeTs);
+  if (isNaN(before)) return { restored: [], scanned: 0 };
+  const touched = new Map<string, { pre: Preimage | null; touchedAfter: boolean }>();
+  let scanned = 0;
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    let e: Preimage & { ts?: string };
+    try {
+      e = JSON.parse(line) as Preimage & { ts?: string };
+    } catch {
+      continue;
+    }
+    scanned += 1;
+    const t = Date.parse(e.ts ?? '') || 0;
+    const slot = touched.get(e.rel) ?? { pre: null, touchedAfter: false };
+    if (t < before) slot.pre = e; // 检查点时刻之前最后一次写前镜像
+    else slot.touchedAfter = true; // 检查点之后被写过 → 需要恢复
+    touched.set(e.rel, slot);
+  }
+  const restored: string[] = [];
+  for (const [rel, slot] of touched) {
+    if (!slot.touchedAfter) continue;
+    const abs = resolve(workspaceRoot, rel);
+    const relCheck = relative(workspaceRoot, abs);
+    if (relCheck.startsWith('..') || relCheck.includes('..')) continue;
+    if (slot.pre?.existed && slot.pre.contentB64) {
+      await mkdir(dirname(abs), { recursive: true });
+      await writeFile(abs, Buffer.from(slot.pre.contentB64, 'base64'));
+      restored.push(`${rel}（恢复到检查点时内容）`);
+    } else {
+      await rm(abs, { force: true });
+      restored.push(`${rel}（检查点后新建，已删除）`);
+    }
+  }
+  return { restored, scanned };
+}
+
 /** 单文件回滚：按 journal 中该路径的首次 preimage 恢复（不依赖会话对象存活；供 HTTP API 用） */
 export async function rollbackFile(
   workspaceRoot: string,
