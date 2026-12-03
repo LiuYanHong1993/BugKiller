@@ -867,6 +867,97 @@ function assignGroup(sessionId, project) {
   refreshSessions();
 }
 
+// ---- 多会话工作台：右侧分屏实时盯第二个会话（并行执行可视化） ----
+let splitTimer = null;
+let splitSel = null;
+let splitLastSeq = 0;
+
+function closeSplitDrawer() {
+  if (splitTimer) { clearInterval(splitTimer); splitTimer = null; }
+  splitSel = null;
+  $('splitDrawer')?.remove();
+  $('main').style.marginRight = '';
+}
+
+function openSplitDrawer() {
+  closeWsDrawer(); // 右侧同一位置，避免叠放
+  closeSplitDrawer();
+  const drawer = document.createElement('div');
+  drawer.id = 'splitDrawer';
+  drawer.innerHTML =
+    `<div class="wsd-splitter" id="splSplitter" title="左右拖动调整宽度"></div>` +
+    `<div class="wsd-head">` +
+    `<span class="wsd-title">⧉ 工作台 · <span id="splName">选择会话</span></span>` +
+    `<button type="button" class="pbtn" id="splSwitch">切换会话</button>` +
+    `<button type="button" class="pbtn" id="splClose">${icon('x', 13)}</button>` +
+    `</div>` +
+    `<div class="wsd-body" id="splBody"><div class="pc-empty" style="margin:auto">选择要盯梢的会话 —— 它的新消息会实时出现在这里</div></div>`;
+  document.body.appendChild(drawer);
+  $('main').style.marginRight = '40%';
+  drawer.style.width = '40%';
+
+  const choose = () => {
+    api('/api/sessions').then(({ sessions }) => {
+      const live = (sessions || []).filter((x) => !x.archived && x.id !== state.sessionId);
+      const names = live.map((x, i) => `${i + 1}. ${truncate(x.title || x.id, 40)}`).join('\n');
+      const pick = prompt(`盯梢哪个会话？（输入序号）\n\n${names}`);
+      const n = Number(pick);
+      if (!pick || !Number.isInteger(n) || n < 1 || n > live.length) return;
+      startWatch(live[n - 1]);
+    }).catch((e) => alert(e.message));
+  };
+
+  const startWatch = (s) => {
+    splitSel = s;
+    splitLastSeq = 0;
+    drawer.querySelector('#splName').textContent = truncate(s.title || s.id, 24);
+    const body = drawer.querySelector('#splBody');
+    body.innerHTML = `<div class="pc-empty">加载「${esc(truncate(s.title || s.id, 30))}」…</div>`;
+    const appendRow = (label, text, cls) => {
+      const div = document.createElement('div');
+      div.className = 'spl-row ' + (cls || '');
+      div.innerHTML = `<span class="spl-l">${label}</span><span class="spl-t">${esc(truncate(String(text ?? '').replace(/\s+/g, ' '), 200) || '（无文本）')}</span>`;
+      body.appendChild(div);
+      body.scrollTop = body.scrollHeight;
+    };
+    const poll = async () => {
+      if (splitSel?.id !== s.id) return;
+      try {
+        const { events, lastSeq } = await api(`/api/sessions/${s.id}/events?since=${splitLastSeq}`);
+        splitLastSeq = lastSeq || splitLastSeq;
+        for (const e of events || []) {
+          if (e.type === 'user') appendRow('🙋', e.text, 'u');
+          else if (e.type === 'assistant' && !e.withToolCalls) appendRow('🤖', e.text, 'a');
+          else if (e.type === 'tool_call') appendRow('🔧', `${e.data?.name || e.tool || '工具'} 调用中…`, 't');
+          else if (e.type === 'note') appendRow('ℹ️', e.text, 'n');
+        }
+      } catch { /* 会话可能被删，静默 */ }
+    };
+    drawer.querySelector('#splSwitch').onclick = choose;
+    poll();
+    if (splitTimer) clearInterval(splitTimer);
+    splitTimer = setInterval(poll, 3000);
+    appendNote(`⧉ 工作台已开始盯梢「${truncate(s.title || s.id, 24)}」（3 秒刷新）`);
+  };
+
+  drawer.querySelector('#splClose').onclick = closeSplitDrawer;
+  choose();
+
+  // 分割条拖动
+  const splitter = drawer.querySelector('#splSplitter');
+  splitter.onmousedown = (e) => {
+    e.preventDefault();
+    const move = (ev) => {
+      const w = Math.min(70, Math.max(25, ((window.innerWidth - ev.clientX) / window.innerWidth) * 100));
+      drawer.style.width = w + '%';
+      $('main').style.marginRight = w + '%';
+    };
+    const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  };
+}
+
 // ---- 会话导出：Markdown / HTML 单文件（含工具调用摘要与时间线） ----
 function downloadFile(name, content, mime) {
   const blob = new Blob([content], { type: mime });
@@ -4364,6 +4455,14 @@ function boot() {
     cmp.innerHTML = '⇄';
     cmp.onclick = () => openCompareModal();
     wsBtn.parentNode.insertBefore(cmp, wsBtn);
+    const spl = document.createElement('button');
+    spl.type = 'button';
+    spl.className = 'cbtn';
+    spl.id = 'splBtn';
+    spl.title = '多会话工作台：右侧分屏实时盯梢另一个会话';
+    spl.innerHTML = '⧉';
+    spl.onclick = () => ($('splitDrawer') ? closeSplitDrawer() : openSplitDrawer());
+    wsBtn.parentNode.insertBefore(spl, wsBtn);
   }
   const attachBtn = $('attachBtn');
   if (attachBtn) attachBtn.innerHTML = icon('plus', 14);

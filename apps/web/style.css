@@ -147,6 +147,30 @@ mark.find-hit.active { background: var(--accent); color: #fff; }
   border-left: 2px solid var(--accent);
 }
 @keyframes wsd-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* 多会话工作台分屏 */
+#splitDrawer {
+  position: fixed; top: 0; right: 0; bottom: 0;
+  width: 40%;
+  background: var(--bg); border-left: 1px solid var(--line);
+  display: flex; flex-direction: column;
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.45);
+  animation: wsd-in 0.18s ease;
+  z-index: 140;
+}
+#splitDrawer .wsd-body { display: flex; flex-direction: column; overflow-y: auto; }
+.spl-row {
+  display: flex; gap: 8px; align-items: baseline;
+  padding: 7px 10px; border-bottom: 1px solid var(--line-soft, rgba(255,255,255,.05));
+  font-size: 12.5px;
+}
+.spl-row .spl-l { flex: none; }
+.spl-row .spl-t { flex: 1; min-width: 0; word-break: break-word; }
+.spl-row.u .spl-t { color: var(--text); font-weight: 600; }
+.spl-row.a .spl-t { color: var(--text); }
+.spl-row.t .spl-t { color: var(--muted); font-family: var(--mono, Consolas, monospace); font-size: 11.5px; }
+.spl-row.n .spl-t { color: var(--muted); font-size: 11.5px; }
+
 .wsd-head {
   display: flex; align-items: center; gap: 8px;
   padding: 12px 14px; border-bottom: 1px solid var(--line-soft);
