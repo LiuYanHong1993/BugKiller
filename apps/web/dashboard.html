@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BugKiller 仪表盘</title>
+<style>
+  body{background:#0d0e10;color:#dfe3ea;font:14px/1.6 "Segoe UI",system-ui,sans-serif;margin:0;padding:20px}
+  h1{font-size:18px;display:flex;align-items:center;gap:8px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:16px 0}
+  .card{background:#16181c;border:1px solid #22242a;border-radius:12px;padding:14px}
+  .card .v{font-size:22px;font-weight:700;font-family:Consolas,monospace}
+  .card .k{font-size:11px;color:#8a8f98;margin-top:2px}
+  .ok{color:#3fb950}.bad{color:#f85149}.warn{color:#e8913d}
+  .sec{margin-top:18px}
+  .sec h2{font-size:13px;color:#8a8f98;margin:0 0 8px}
+  .row{background:#16181c;border:1px solid #22242a;border-radius:8px;padding:8px 12px;margin:6px 0;font-size:13px}
+  .row .dim{color:#8a8f98;font-size:11.5px;margin-left:8px}
+  .bars{display:flex;gap:4px;align-items:flex-end;height:70px;margin-top:8px}
+  .bar{flex:1;background:linear-gradient(180deg,#4f8ef7,#2c5aa0);border-radius:3px 3px 0 0;min-height:2px;position:relative}
+  .bar.today{background:linear-gradient(180deg,#3fbf6f,#2e8f52)}
+  .bar span{position:absolute;bottom:-16px;left:0;right:0;text-align:center;font-size:9px;color:#8a8f98}
+  .footer{color:#8a8f98;font-size:11px;margin-top:24px}
+</style>
+</head>
+<body>
+<h1>🐝 BugKiller 仪表盘 <span id="dot" style="font-size:14px">●</span></h1>
+<div class="grid">
+  <div class="card"><div class="v" id="vModel">—</div><div class="k">模型</div></div>
+  <div class="card"><div class="v" id="vSess">—</div><div class="k">会话</div></div>
+  <div class="card"><div class="v" id="vTok">—</div><div class="k">今日 token</div></div>
+  <div class="card"><div class="v" id="vJobs">—</div><div class="k">定时任务</div></div>
+</div>
+<div class="sec"><h2>最近 7 天用量</h2><div class="bars" id="bars"></div><div style="height:16px"></div></div>
+<div class="sec"><h2>待审批</h2><div id="approvals"><div class="row">加载中…</div></div></div>
+<div class="sec"><h2>会话（最近 8 个）</h2><div id="sessions"><div class="row">加载中…</div></div></div>
+<div class="footer">只读视图 · 数据每 15 秒刷新 · BugKiller 本地内核</div>
+<script>
+const H = () => ({ authorization: 'Bearer ' + new URLSearchParams(location.search).get('token') });
+const get = (p) => fetch(p, { headers: H() }).then((r) => r.json());
+async function refresh() {
+  try {
+    const [st, h, u, jobs, ap, sess] = await Promise.all([
+      get('/api/state'), get('/api/health/model'), get('/api/usage'),
+      get('/api/jobs').catch(() => ({ jobs: [] })),
+      get('/api/approvals/pending').catch(() => ({ pending: [] })),
+      get('/api/sessions'),
+    ]);
+    document.getElementById('vModel').textContent = st.model || '—';
+    document.getElementById('vModel').className = 'v ' + (h.ok === false ? 'bad' : 'ok');
+    document.getElementById('dot').className = h.ok === false ? 'bad' : 'ok';
+    document.getElementById('dot').title = h.ok === false ? h.lastError : '模型在线 · ' + h.latencyMs + 'ms';
+    const live = (sess.sessions || []).filter((s) => !s.archived);
+    document.getElementById('vSess').textContent = live.length;
+    const today = u.today ? u.today.tokens : 0;
+    document.getElementById('vTok').textContent = today.toLocaleString();
+    document.getElementById('vJobs').textContent = (jobs.jobs || []).filter((j) => j.enabled).length;
+    // 7 天柱图
+    const days = (u.days || []).slice(-7);
+    const max = Math.max(...days.map((d) => d.tokens), 1);
+    document.getElementById('bars').innerHTML = days.map((d) =>
+      `<div class="bar${d.day === new Date().toISOString().slice(0, 10) ? ' today' : ''}" style="height:${Math.max(4, (d.tokens / max) * 60)}px" title="${d.day}: ${d.tokens} tok"><span>${d.day.slice(5)}</span></div>`).join('');
+    // 待审批
+    const apList = ap.pending || [];
+    document.getElementById('approvals').innerHTML = apList.length
+      ? apList.map((p) => `<div class="row">⚠ ${String(p.action || p.tool || '')} <span class="dim">${String(p.detail || '').slice(0, 80)}</span></div>`).join('')
+      : '<div class="row">无待审批 ✓</div>';
+    // 会话
+    document.getElementById('sessions').innerHTML = live.slice(0, 8).map((s) =>
+      `<div class="row">${String(s.title || s.id).slice(0, 40)} <span class="dim">${s.archived ? '' : ''}${new Date(s.ts || Date.now()).toLocaleDateString()}</span></div>`).join('') || '<div class="row">无会话</div>';
+  } catch (e) {
+    document.getElementById('dot').className = 'bad';
+  }
+}
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>
