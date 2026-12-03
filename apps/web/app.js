@@ -4489,6 +4489,20 @@ function boot() {
     }
   });
   for (const t of document.querySelectorAll('.tab')) t.onclick = () => switchTab(t.dataset.tab);
+  // 截图粘贴：Ctrl+V 把剪贴板里的图片直接贴成附件（走视觉链路）；文本粘贴不受影响
+  document.addEventListener('paste', (e) => {
+    const imgs = [];
+    for (const item of e.clipboardData?.items ?? []) {
+      if (item.type && item.type.startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) imgs.push(new File([f], `screenshot-${Date.now()}.png`, { type: f.type || 'image/png' }));
+      }
+    }
+    if (!imgs.length) return;
+    e.preventDefault();
+    handleFiles(imgs);
+    appendNote(`🖼 已贴入 ${imgs.length} 张剪贴板截图 —— 发送时走视觉链路（需在设置页配置视觉端点）`);
+  });
   const input = $('input');
   input.addEventListener('keydown', (e) => {
     if (tpl.open && tpl.items.length) {
