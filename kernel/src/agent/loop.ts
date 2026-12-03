@@ -125,8 +125,9 @@ function contentToText(content: ChatMessage['content']): string {
 }
 
 /**
- * 上下文压缩（）：历史超阈值时，
+ * 上下文压缩：双触发（token 预算 / 消息条数），
  * 把较早的一段（截到最近的 user 边界，保证 tool 配对完整）LLM 摘要化并落盘 'compaction' 事件。
+ * 压缩输入分层保留：user 消息最全、assistant 次之、工具调用仅留「工具(参数) → 结果首行」。
  */
 async function compactIfNeeded(
   history: ChatMessage[],
@@ -137,11 +138,21 @@ async function compactIfNeeded(
     ctx: ToolContext;
     signal?: AbortSignal;
     maxHistoryMessages?: number;
+    contextTokenBudget?: number;
   },
   emit?: StreamEmit,
 ): Promise<void> {
   const threshold = deps.maxHistoryMessages ?? 40;
-  if (!deps.store || !deps.sessionId || history.length <= threshold) return;
+  if (!deps.store || !deps.sessionId) return;
+
+  // token 估算：与 projection 相同口径（字符数 / 2）
+  const estTok = (s: string) => Math.ceil(String(s ?? '').length / 2);
+  const budget = deps.contextTokenBudget ?? 24000;
+  const totalTok = history.reduce((a, m) => a + estTok(contentToText(m.content)), 0);
+  const overBudget = totalTok > budget;
+  const overCount = history.length > threshold;
+  if (!overBudget && !overCount) return;
+  deps.ctx.log(`[compaction] 触发：估算 ${totalTok} tok / 预算 ${budget}，消息 ${history.length} 条 / 阈值 ${threshold}`);
 
   let cut = -1;
   for (let i = history.length - COMPACT_KEEP; i >= 0; i--) {
@@ -153,28 +164,44 @@ async function compactIfNeeded(
   if (cut < 8) return; // 太少不值得压缩
 
   const dropped = history.slice(0, cut);
+  // 分层序列化：user 保全过程最完整（400 字/条），assistant 次之（200），工具调用只留一行摘要
+  const serialize = (): string => {
+    const parts: string[] = [];
+    let used = 0;
+    const INPUT_BUDGET = 12000; // 压缩输入总预算（字符），超出则跳过更早的条目
+    for (let i = dropped.length - 1; i >= 0; i--) {
+      const m = dropped[i]!;
+      const txt = contentToText(m.content);
+      let line: string;
+      if (m.role === 'user') line = `user: ${txt.slice(0, 400)}`;
+      else if (m.role === 'assistant') line = `assistant: ${txt.slice(0, 200)}`;
+      else line = `tool: ${txt.slice(0, 160).replace(/\s+/g, ' ')}`;
+      const cost = line.length + 1;
+      if (used + cost > INPUT_BUDGET && parts.length >= 8) {
+        parts.push(`（更早的 ${i + 1} 条已省略）`);
+        break;
+      }
+      used += cost;
+      parts.unshift(line);
+    }
+    return parts.join('\n');
+  };
   try {
     const res = await deps.provider.chat({
       messages: [
         {
           role: 'system',
           content:
-            '把以下对话历史压缩成一份不超过 300 字的摘要，保留：用户目标、已做决定、关键结果、未完成事项。只输出摘要正文。',
+            '把以下对话历史压缩成一份不超过 300 字的摘要，保留：用户目标、已做决定、关键结果、重要文件路径、未完成事项。只输出摘要正文。',
         },
-        {
-          role: 'user',
-          content: dropped
-            .map((m) => `${m.role}: ${contentToText(m.content).slice(0, 300)}`)
-            .join('\n')
-            .slice(0, 6000),
-        },
+        { role: 'user', content: serialize() },
       ],
       temperature: 0.2,
       maxTokens: 500,
     });
     const summary = (res.choices[0]?.message?.content ?? '').trim();
     if (!summary) return;
-    const text = `【早期对话摘要 · 已压缩 ${dropped.length} 条消息】\n${summary}`;
+    const text = `【早期对话摘要 · 已压缩 ${dropped.length} 条消息 · 压缩前约 ${totalTok} tok】\n${summary}`;
     const ev = await deps.store.append(deps.sessionId, 'compaction', { summary: text, covered: cut });
     if (ev && emit) emit('compaction', ev as unknown as Record<string, unknown>);
     history.splice(0, cut, { role: 'user', content: text });
