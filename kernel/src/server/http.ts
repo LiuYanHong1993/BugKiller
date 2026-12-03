@@ -442,11 +442,13 @@ export function startServer(deps: ServerDeps): Promise<string> {
       let m = pathname.match(/^\/api\/sessions\/([A-Za-z0-9-]+)\/events$/);
       if (m && req.method === 'GET') {
         const since = Number(url.searchParams.get('since') ?? 0) || 0;
-        const events = await deps.store.read(m[1]!).catch(() => null);
-        if (!events) return json(res, 404, { error: '会话不存在' });
-        const fresh = events.filter((e) => e.seq > since);
-        const lastSeq = events.length > 0 ? events[events.length - 1]!.seq : 0;
-        return json(res, 200, { events: fresh, lastSeq });
+        try {
+          // 增量读热路径：JSONL 只读新增字节（大库轮询不再全量解析）
+          const r = await deps.store.readSince(m[1]!, since);
+          return json(res, 200, { events: r.events, lastSeq: r.lastSeq });
+        } catch {
+          return json(res, 404, { error: '会话不存在' });
+        }
       }
 
       m = pathname.match(/^\/api\/sessions\/([A-Za-z0-9-]+)\/turns$/);

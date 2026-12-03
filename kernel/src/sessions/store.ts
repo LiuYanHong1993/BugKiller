@@ -1,7 +1,7 @@
 // 会话存档：JSONL 追加写（一行一事件），支持列表与回放
 // 会话事实层（JSONL）
 
-import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
@@ -39,6 +39,8 @@ const SCHEMA = 'myagent.session/v1';
 export class SessionStore {
   private dir: string;
   private counters = new Map<string, number>();
+  /** list() 缓存：mtime 未变的文件直接复用上次解析结果（大库下 list 从 O(N×全文件) 降到 O(变更文件数)） */
+  private listCache = new Map<string, { mtimeMs: number; size: number; title: string; archived: boolean; workspace: string; lines: number }>();
 
   constructor(dir: string) {
     this.dir = dir;
@@ -77,6 +79,11 @@ export class SessionStore {
     for (const f of files) {
       const full = join(this.dir, f);
       const st = await stat(full);
+      const cached = this.listCache.get(f);
+      if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+        out.push({ id: f.replace(/\.jsonl$/, ''), file: full, title: cached.title, mtimeMs: st.mtimeMs, events: cached.lines, archived: cached.archived, workspace: cached.workspace });
+        continue;
+      }
       const text = await readFile(full, 'utf8');
       const lines = text.split('\n').filter((l) => l.trim().length > 0);
       let title = '';
@@ -92,8 +99,12 @@ export class SessionStore {
           title = '(损坏的首行)';
         }
       }
+      this.listCache.set(f, { mtimeMs: st.mtimeMs, size: st.size, title, archived, workspace, lines: lines.length });
       out.push({ id: f.replace(/\.jsonl$/, ''), file: full, title, mtimeMs: st.mtimeMs, events: lines.length, archived, workspace });
     }
+    // 清理已删除文件的缓存
+    const alive = new Set(files);
+    for (const k of this.listCache.keys()) if (!alive.has(k)) this.listCache.delete(k);
     return out.reverse();
   }
 
@@ -108,6 +119,50 @@ export class SessionStore {
       .split('\n')
       .filter((l) => l.trim().length > 0)
       .map((l) => JSON.parse(l) as SessionEvent);
+  }
+
+  /** 事件轮询热路径：增量读（JSONL append-only，只读新增字节；重写/截断时自动回退全量并重建缓存） */
+  private readCache = new Map<string, { offset: number; lastSeq: number; mtimeMs: number; size: number }>();
+
+  async readSince(sessionId: string, since: number): Promise<{ events: SessionEvent[]; lastSeq: number }> {
+    const full = this.fileOf(sessionId);
+    let st;
+    try {
+      st = await stat(full);
+    } catch {
+      throw new Error(`会话不存在：${sessionId}`);
+    }
+    const c = this.readCache.get(sessionId);
+    if (c && c.mtimeMs === st.mtimeMs && c.size === st.size) {
+      return { events: [], lastSeq: c.lastSeq }; // 文件未变
+    }
+    // 尝试增量（append-only 场景）
+    if (c && st.size > c.size) {
+      const fh = await open(full, 'r');
+      try {
+        const len = st.size - c.size;
+        const buf = Buffer.alloc(len);
+        await fh.read(buf, 0, len, c.size);
+        const evs = buf
+          .toString('utf8')
+          .split('\n')
+          .filter((l) => l.trim().length > 0)
+          .map((l) => JSON.parse(l) as SessionEvent);
+        // 连续性校验：新事件必须紧接缓存末尾（否则文件被重写 → 回退全量）
+        if (evs.length === 0 || Number(evs[0]!.seq) === c.lastSeq + 1) {
+          const lastSeq = evs.length ? Number(evs[evs.length - 1]!.seq) : c.lastSeq;
+          this.readCache.set(sessionId, { offset: st.size, lastSeq, mtimeMs: st.mtimeMs, size: st.size });
+          return { events: evs.filter((e) => Number(e.seq) > since), lastSeq };
+        }
+      } finally {
+        await fh.close();
+      }
+    }
+    // 全量回退 + 重建缓存
+    const evs = await this.read(sessionId);
+    const lastSeq = evs.length ? Number(evs[evs.length - 1]!.seq) : 0;
+    this.readCache.set(sessionId, { offset: st.size, lastSeq, mtimeMs: st.mtimeMs, size: st.size });
+    return { events: evs.filter((e) => Number(e.seq) > since), lastSeq };
   }
 
   /** 删除会话存档（UI 与 API 的删除入口）；不存在时静默成功 */
