@@ -2834,13 +2834,15 @@ function appendUser(text, ts, seq) {
   };
   // 检查点回退：对话截断到该消息之前 + 工作区回滚 agent 在其后的全部写入
   block.querySelector('[data-cp]').onclick = async () => {
-    if (!seq) { appendNote('该消息没有检查点信息（可能是历史导入会话）', true); return; }
+    // seq 优先用闭包参数；发送时未知则用 SSE 回填的 dataset（见 pollEvents user 分支）
+    const cpSeq = seq || Number(block.dataset.userSeq || 0);
+    if (!cpSeq) { appendNote('该消息没有检查点信息（可能是历史导入会话）', true); return; }
     if (!(await uiConfirm(
-      `回退到第 ${seq} 条消息的检查点？\n\n· 这条消息及其后的对话将被截断\n· agent 在其之后写入的工作区文件将恢复到检查点时刻\n\n（不可撤销，建议先导出备份）`,
+      `回退到第 ${cpSeq} 条消息的检查点？\n\n· 这条消息及其后的对话将被截断\n· agent 在其之后写入的工作区文件将恢复到检查点时刻\n\n（不可撤销，建议先导出备份）`,
       { title: '检查点回退', danger: true, okText: '回退' },
     ))) return;
     try {
-      const r = await api(`/api/sessions/${state.sessionId}/checkpoint`, { method: 'POST', body: JSON.stringify({ seq }) });
+      const r = await api(`/api/sessions/${state.sessionId}/checkpoint`, { method: 'POST', body: JSON.stringify({ seq: cpSeq }) });
       appendNote(`⏪ 已回退：对话保留 ${r.kept} 条，工作区恢复 ${r.restored.length} 个文件${r.restored.length ? '：' + r.restored.join('、') : ''}`);
       await openSession(state.sessionId, state.sessionTitle, { skipWelcome: true });
     } catch (e) {
