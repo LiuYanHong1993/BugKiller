@@ -129,7 +129,7 @@ npm run package             # 产物：dist/agent-platform-<version>.zip
 - [x] **插件进程隔离**：第三方插件跑在独立子进程，崩溃不拖垮内核
 - [x] **消息级用量标注**：每条回复显示本次消耗 token 与轮数
 
-## Roadmap v0.6（计划中）
+## Roadmap v0.6（✅ 已完成并发布 v0.6.0）
 
 下一阶段候选功能（按价值/成本排序）：
 
