@@ -793,6 +793,7 @@ button.session-item {
 .approval-card .verdict.ok { color: var(--ok); }
 .approval-card .verdict.no { color: var(--bad); }
 .approval-card .verdict.wait { color: var(--warn); }
+.approval-card.expired { opacity: 0.55; filter: grayscale(0.7); }
 
 /* diff 差异块 */
 .diff {

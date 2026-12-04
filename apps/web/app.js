@@ -3274,6 +3274,17 @@ async function renderPendingApprovals() {
       remember.innerHTML = `<input type="checkbox" data-remember="${esc(p.tool)}" /> 本会话总是允许 <input type="checkbox" data-remember-global="${esc(p.tool)}" /> 全局总是允许（跨会话，设置页可撤销）`;
       actions.insertBefore(remember, actions.querySelector('.deny'));
       card.insertBefore(actions, card.querySelector('.verdict'));
+      // 审批超时置灰：与内核 ApprovalBroker 300s 超时对齐；决策后取消（markApprovalDecision 置 decided=1）
+      const expiryTimer = setTimeout(() => {
+        if (card.dataset.decided === '1' || !card.isConnected) return;
+        card.classList.add('expired');
+        const acts = card.querySelector('.actions');
+        if (acts) acts.remove();
+        const v = card.querySelector('.verdict');
+        if (v) { v.textContent = '⏳ 审批请求已超时失效 —— 请重新让 agent 执行该操作'; v.className = 'verdict no'; }
+        state.shownApprovals.delete(p.id); // 允许同 id 的新请求重新渲染
+      }, 300_000);
+      expiryTimer.unref?.();
       scrollBottom();
     }
   }
@@ -3298,6 +3309,8 @@ function markApprovalDecision(ev) {
   v.className = 'verdict ' + (ev.approved ? 'ok' : 'no');
   const actions = card.querySelector('.actions');
   if (actions) actions.remove();
+  card.dataset.decided = '1';
+  card.classList.remove('expired');
 }
 
 /* ---------------- 发送 / 停止 ---------------- */
