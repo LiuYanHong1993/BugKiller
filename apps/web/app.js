@@ -3372,6 +3372,16 @@ async function send() {
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = '';
+    // 无输出看门狗：超过 45 秒没有任何 SSE 事件 → 提示一次（不自动中止，等模型出活或用户手动 ■）
+    let lastEventAt = Date.now();
+    let stallNotified = false;
+    const stallWatch = setInterval(() => {
+      if (Date.now() - lastEventAt > 45_000 && !stallNotified) {
+        stallNotified = true;
+        appendNote('⚠ 回合已 45 秒无任何输出（模型可能卡住）—— 可点 ■ 中止后重试；也可能只是本地模型在长时间推理', true);
+      }
+    }, 5000);
+    const touchEvent = () => { lastEventAt = Date.now(); if (stallNotified) { stallNotified = false; appendNote('▶ 回合恢复输出'); } };
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -3389,7 +3399,7 @@ async function send() {
         if (!payload) continue;
         let data;
         try { data = JSON.parse(payload); } catch { continue; }
-
+        touchEvent();
         if (evName === 'delta') {
           ensureStreamBlock();
           streamText += String(data.text ?? '');
@@ -3501,6 +3511,7 @@ async function send() {
     }
   } finally {
     if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
+    clearInterval(stallWatch);
     state.sending = false;
     state.abortCtl = null;
     btn.textContent = '➤';
