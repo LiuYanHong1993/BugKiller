@@ -177,6 +177,58 @@ function uiConfirm(message, opts = {}) {
   });
 }
 
+/** 深色提示框（替代原生 alert） */
+function uiAlert(message, opts = {}) {
+  return new Promise((resolve) => {
+    const mask = document.createElement('div');
+    mask.className = 'modal-mask';
+    const box = document.createElement('div');
+    box.className = 'modal-box';
+    box.innerHTML =
+      `<div class="modal-title">${esc(opts.title ?? '提示')}</div>` +
+      `<div class="modal-msg">${esc(message)}</div>` +
+      `<div class="modal-ops"><button type="button" class="pbtn accent" data-ok>确定</button></div>`;
+    mask.appendChild(box);
+    document.body.appendChild(mask);
+    const close = () => { mask.remove(); resolve(); };
+    box.querySelector('[data-ok]').onclick = close;
+    mask.onclick = (e) => { if (e.target === mask) close(); };
+    box.querySelector('[data-ok]').focus();
+  });
+}
+
+/** 深色输入框（替代原生 prompt）：返回输入值，取消返回 null */
+function uiPrompt(title, opts = {}) {
+  return new Promise((resolve) => {
+    const mask = document.createElement('div');
+    mask.className = 'modal-mask';
+    const box = document.createElement('div');
+    box.className = 'modal-box';
+    const isMulti = opts.multiline === true;
+    box.innerHTML =
+      `<div class="modal-title">${esc(title)}</div>` +
+      (isMulti
+        ? `<textarea class="modal-input" data-in rows="${opts.rows ?? 4}" placeholder="${esc(opts.placeholder ?? '')}">${esc(opts.value ?? '')}</textarea>`
+        : `<input class="modal-input" data-in placeholder="${esc(opts.placeholder ?? '')}" value="${esc(opts.value ?? '')}" />`) +
+      `<div class="modal-ops"><button type="button" class="pbtn" data-x>取消</button>` +
+      `<button type="button" class="pbtn accent" data-ok>确定</button></div>`;
+    mask.appendChild(box);
+    document.body.appendChild(mask);
+    const input = box.querySelector('[data-in]');
+    const close = (v) => { mask.remove(); resolve(v); };
+    const submit = () => close(input.value.trim() === '' && opts.allowEmpty !== true ? (opts.value ?? '') : input.value);
+    box.querySelector('[data-ok]').onclick = submit;
+    box.querySelector('[data-x]').onclick = () => close(null);
+    mask.onclick = (e) => { if (e.target === mask) close(null); };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !isMulti) { e.preventDefault(); submit(); }
+      if (e.key === 'Escape') close(null);
+    });
+    input.focus();
+    if (input.setSelectionRange) input.setSelectionRange(input.value.length, input.value.length);
+  });
+}
+
 function relTime(id) {
   const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-/.exec(id);
   if (!m) return '';
@@ -749,7 +801,7 @@ function sessionItem(s) {
       api(`/api/sessions/${s.id}`, { method: 'DELETE' }).then(() => {
         if (state.sessionId === s.id) { state.sessionId = null; showWelcomeStandalone(); }
         refreshSessions();
-      }).catch((err) => alert('删除失败：' + err.message));
+      }).catch((err) => uiAlert('删除失败：' + err.message));
       return;
     }
     openSession(s.id, s.title);
@@ -789,14 +841,14 @@ function openSessionMenu(e, s) {
     menu.appendChild(b);
   };
   for (const g of groups) mk(`移动到「${g}」`, () => { assignGroup(s.id, g); });
-  mk('新建分组并移入…', () => {
-    const name = prompt('新分组名称：', '');
+  mk('新建分组并移入…', async () => {
+    const name = await uiPrompt('新分组名称：', { placeholder: '如 项目A' });
     if (name && name.trim()) assignGroup(s.id, name.trim());
   });
   if (current !== '未归属项目') mk('移出分组', () => { assignGroup(s.id, ''); });
   mk(state.pinned.has(s.id) ? '取消置顶' : '📌 置顶会话', () => togglePin(s.id));
   mk('✎ 重命名', async () => {
-    const name = prompt('重命名会话：', s.title || s.id);
+    const name = await uiPrompt('重命名会话：', { value: s.title || s.id });
     if (!name || !name.trim() || name.trim() === (s.title || s.id)) return;
     try {
       await api(`/api/sessions/${s.id}/rename`, { method: 'POST', body: JSON.stringify({ title: name.trim() }) });
@@ -921,7 +973,7 @@ function openSplitDrawer() {
         row.onclick = () => { mask.remove(); startWatch(s); };
         box.appendChild(row);
       }
-    }).catch((e) => alert(e.message));
+    }).catch((e) => uiAlert(e.message));
   };
 
   const startWatch = (s) => {
@@ -1146,8 +1198,8 @@ async function renderProjectsPage() {
     if (items.length === 0) body.innerHTML = '<div class="pc-empty">（空分组）</div>';
     stream.appendChild(card);
     if (g !== '未归属项目') {
-      card.querySelector('[data-rename]').onclick = () => {
-        const nn = prompt('重命名分组：', g);
+      card.querySelector('[data-rename]').onclick = async () => {
+        const nn = await uiPrompt('重命名分组：', { value: g });
         if (!nn || !nn.trim()) return;
         for (const [sid, grp] of Object.entries(state.groups)) if (grp === g) state.groups[sid] = nn.trim();
         if (state.groups[`__group__${g}`]) { delete state.groups[`__group__${g}`]; state.groups[`__group__${nn.trim()}`] = nn.trim(); }
@@ -1269,8 +1321,8 @@ async function renderOfficePage() {
 
   // ---- 创建 / 导入 表单 ----
   $('ofCreate').onclick = () => renderAgentForm();
-  $('ofImport').onclick = () => {
-    const json = prompt('粘贴专家定义 JSON（name / desc / icon / opening）：');
+  $('ofImport').onclick = async () => {
+    const json = await uiPrompt('粘贴专家定义 JSON（name / desc / icon / opening）：', { multiline: true, placeholder: '{"name":"...","desc":"..."}' });
     if (!json) return;
     try {
       const a = JSON.parse(json);
@@ -1280,7 +1332,7 @@ async function renderOfficePage() {
       saveCustomAgents(list);
       renderOfficePage();
     } catch (e) {
-      alert('导入失败：' + e.message);
+      uiAlert('导入失败：' + e.message);
     }
   };
 }
@@ -1302,7 +1354,7 @@ function renderAgentForm(editing) {
   stream.insertBefore(card, $('officeList'));
   card.querySelector('#afSave').onclick = () => {
     const name = card.querySelector('#afName').value.trim();
-    if (!name) { alert('名称不能为空'); return; }
+    if (!name) { uiAlert('名称不能为空'); return; }
     const data = {
       id: isEdit ? editing.id : 'custom-' + Date.now(),
       name,
@@ -1510,7 +1562,7 @@ async function openWsDrawer() {
       appendNote(`📁 工作区已${r.workspace ? '设为「' + r.workspace + '」' : '恢复为公共工作区'}`);
       openWsDrawer(); // 重开刷新
     } catch (e) {
-      alert('设置失败：' + e.message);
+      uiAlert('设置失败：' + e.message);
     }
   });
 
@@ -1732,13 +1784,13 @@ async function openFileEditor(wrap, path) {
   ta.value = content;
   box.querySelector('#feSave').onclick = async () => {
     const p = box.querySelector('#fePath').value.trim();
-    if (!p) { alert('请填写文件路径'); return; }
+    if (!p) { uiAlert('请填写文件路径'); return; }
     try {
       const r = await api('/api/write', { method: 'POST', body: JSON.stringify({ path: p, content: ta.value, session: state.sessionId || '' }) });
       appendNote(`💾 已保存 ${r.path}（${r.bytes} 字节）`);
       state.treeCollapsed.clear();
     } catch (e) {
-      alert('保存失败：' + e.message);
+      uiAlert('保存失败：' + e.message);
     }
   };
 }
@@ -2027,7 +2079,7 @@ async function toggleParamsPanel() {
       await api(`/api/sessions/${state.sessionId}/params`, { method: 'POST', body: JSON.stringify({ params: readParams() }) });
       panel.remove();
       appendNote('🎛 本会话参数已生效（不影响其他会话与全局默认）');
-    } catch (e) { alert('保存失败：' + e.message); }
+    } catch (e) { uiAlert('保存失败：' + e.message); }
   };
   const clrBtn = panel.querySelector('#ppClearSession');
   if (clrBtn) clrBtn.onclick = async () => {
@@ -2035,7 +2087,7 @@ async function toggleParamsPanel() {
       await api(`/api/sessions/${state.sessionId}/params`, { method: 'POST', body: JSON.stringify({ params: null }) });
       panel.remove();
       appendNote('🎛 已清除会话覆盖，恢复跟随全局默认');
-    } catch (e) { alert('操作失败：' + e.message); }
+    } catch (e) { uiAlert('操作失败：' + e.message); }
   };
   panel.querySelector('#ppSave').onclick = async () => {
     try {
@@ -2047,7 +2099,7 @@ async function toggleParamsPanel() {
       appendNote('🎛 全局模型参数已生效');
       loadState();
     } catch (e) {
-      alert('保存失败：' + e.message);
+      uiAlert('保存失败：' + e.message);
     }
   };
 }
@@ -3562,7 +3614,7 @@ function renderAttachChips() {
 function handleFiles(files) {
   for (const file of files) {
     if (file.type && file.type.startsWith('image/')) {
-      if (file.size > 6 * 1024 * 1024) { alert(`图片过大（>6MB）：${file.name}`); continue; }
+      if (file.size > 6 * 1024 * 1024) { uiAlert(`图片过大（>6MB）：${file.name}`); continue; }
       const rd = new FileReader();
       rd.onload = () => {
         state.pendingFiles.push({ kind: 'image', name: file.name, dataUrl: String(rd.result), mime: file.type });
@@ -3581,7 +3633,7 @@ function handleFiles(files) {
       };
       rd.readAsText(file);
     } else {
-      alert(`暂不支持该附件（仅文本/代码 ≤512KB 与图片 ≤6MB）：${file.name}`);
+      uiAlert(`暂不支持该附件（仅文本/代码 ≤512KB 与图片 ≤6MB）：${file.name}`);
     }
   }
 }
@@ -3650,7 +3702,7 @@ function renderSettingsPage() {
           appendNote(`🔄 已切换模型端点：${p.name}`);
           loadState();
           pollHealth();
-        } catch (e) { alert('切换失败：' + e.message); }
+        } catch (e) { uiAlert('切换失败：' + e.message); }
       };
       row.querySelector('[data-del]').onclick = () => { providers.splice(i, 1); drawProv(); };
     });
@@ -3660,7 +3712,7 @@ function renderSettingsPage() {
     const name = body.querySelector('#provName').value.trim();
     const url = body.querySelector('#provUrl').value.trim();
     const model = body.querySelector('#provModel').value.trim();
-    if (!url || !model) { alert('baseUrl 与 model 必填'); return; }
+    if (!url || !model) { uiAlert('baseUrl 与 model 必填'); return; }
     providers.push({ name: name || `端点 ${providers.length + 1}`, baseUrl: url, model });
     body.querySelector('#provName').value = body.querySelector('#provUrl').value = body.querySelector('#provModel').value = '';
     drawProv();
@@ -3670,7 +3722,7 @@ function renderSettingsPage() {
       await api('/api/settings', { method: 'POST', body: JSON.stringify({ providers }) });
       appendNote('✅ 端点列表已保存');
       loadState();
-    } catch (e) { alert('保存失败：' + e.message); }
+    } catch (e) { uiAlert('保存失败：' + e.message); }
   };
 
   // MCP 连接器管理
@@ -3704,18 +3756,18 @@ function renderSettingsPage() {
       mcpBody.innerHTML = `<div class="pc-empty">读取失败：${esc(e.message)}</div>`;
     }
   })();
-  mcpCard.querySelector('#mcpAdd').onclick = () => {
-    const name = prompt('连接器名称（如 filesystem）：');
+  mcpCard.querySelector('#mcpAdd').onclick = async () => {
+    const name = await uiPrompt('连接器名称（如 filesystem）：');
     if (!name || !name.trim()) return;
-    const kind = confirm('确定 = HTTP 远程服务器；取消 = 本地 stdio 命令');
+    const kind = await uiConfirm('选「确定」= HTTP 远程服务器；选「取消」= 本地 stdio 命令', { title: '连接器类型', okText: 'HTTP' });
     if (kind) {
-      const url = prompt('服务器 URL（streamable http）：', 'http://');
+      const url = await uiPrompt('服务器 URL（streamable http）：', { value: 'http://' });
       if (!url) return;
       mcpServers.push({ name: name.trim(), url: url.trim(), enabled: true });
     } else {
-      const command = prompt('启动命令（$NODE = 当前 Node）：', 'npx');
+      const command = await uiPrompt('启动命令（$NODE = 当前 Node）：', { value: 'npx' });
       if (!command) return;
-      const argsStr = prompt('参数（空格分隔）：', '-y @some/mcp-server');
+      const argsStr = await uiPrompt('参数（空格分隔）：', { value: '-y @some/mcp-server' });
       mcpServers.push({ name: name.trim(), command: command.trim(), args: (argsStr || '').split(' ').filter(Boolean), enabled: true });
     }
     drawMcp();
@@ -3725,7 +3777,7 @@ function renderSettingsPage() {
       const r = await api('/api/mcp/config', { method: 'POST', body: JSON.stringify({ servers: mcpServers }) });
       appendNote(`🔌 MCP 配置已保存（${r.count} 个连接器）—— 重启客户端后生效`);
     } catch (e) {
-      alert('保存失败：' + e.message);
+      uiAlert('保存失败：' + e.message);
     }
   };
 
@@ -3776,27 +3828,27 @@ function renderSettingsPage() {
         savePins(set);
         drawMem();
       };
-      row.querySelector('[data-proj]').onclick = () => {
-        const name = prompt('归属到项目（留空 = 移出项目）：', proj ? proj.replace('项目:', '') : '');
+      row.querySelector('[data-proj]').onclick = async () => {
+        const name = await uiPrompt('归属到项目（留空 = 移出项目）：', { value: proj ? proj.replace('项目:', '') : '' });
         if (name === null) return;
         const tags = (r.tags || []).filter((t) => !t.startsWith('项目:'));
         if (name.trim()) tags.push('项目:' + name.trim());
         api('/api/memory/update', { method: 'POST', body: JSON.stringify({ i: r.i, content: r.content, tags }) })
           .then(loadMem)
-          .catch((e) => alert('保存失败：' + e.message));
+          .catch((e) => uiAlert('保存失败：' + e.message));
       };
-      row.querySelector('[data-edit]').onclick = () => {
-        const nt = prompt('编辑记忆内容：', String(r.content));
+      row.querySelector('[data-edit]').onclick = async () => {
+        const nt = await uiPrompt('编辑记忆内容：', { value: String(r.content), multiline: true });
         if (nt === null || !nt.trim() || nt.trim() === r.content) return;
         api('/api/memory/update', { method: 'POST', body: JSON.stringify({ i: r.i, content: nt.trim(), tags: r.tags || [] }) })
           .then(loadMem)
-          .catch((e) => alert('保存失败：' + e.message));
+          .catch((e) => uiAlert('保存失败：' + e.message));
       };
       row.querySelector('[data-del]').onclick = async () => {
         if (!(await uiConfirm(`删除这条记忆？`, { title: '删除记忆', danger: true, okText: '删除' }))) return;
         api('/api/memory/delete', { method: 'POST', body: JSON.stringify({ i: r.i }) })
           .then(loadMem)
-          .catch((e) => alert('删除失败：' + e.message));
+          .catch((e) => uiAlert('删除失败：' + e.message));
       };
     }
     const kw = memBody.querySelector('#memKw');
@@ -3854,14 +3906,14 @@ function renderSettingsPage() {
     f.querySelector('#mfCancel').onclick = () => f.remove();
     f.querySelector('#mfSave').onclick = async () => {
       const text = f.querySelector('#mfText').value.trim();
-      if (!text) { alert('内容不能为空'); return; }
+      if (!text) { uiAlert('内容不能为空'); return; }
       const tags = f.querySelector('#mfTags').value.split(',').map((x) => x.trim()).filter(Boolean);
       try {
         await api('/api/memory', { method: 'POST', body: JSON.stringify({ content: text, tags }) });
         f.remove();
         loadMem();
       } catch (e) {
-        alert('保存失败：' + e.message);
+        uiAlert('保存失败：' + e.message);
       }
     };
   };
@@ -3899,15 +3951,15 @@ function renderSettingsPage() {
     if (!f) return;
     f.text().then(async (text) => {
       let data;
-      try { data = JSON.parse(text); } catch { alert('不是有效的备份文件'); return; }
-      if (!data.files) { alert('备份文件缺少 files 字段'); return; }
+      try { data = JSON.parse(text); } catch { uiAlert('不是有效的备份文件'); return; }
+      if (!data.files) { uiAlert('备份文件缺少 files 字段'); return; }
       if (!(await uiConfirm(`导入将覆盖现有的会话 / 记忆 / 笔记等（共 ${Object.keys(data.files).length} 个文件），继续？`, { title: '导入恢复', okText: '导入' }))) return;
       try {
         const r = await api('/api/backup/import', { method: 'POST', body: JSON.stringify(data) });
         appendNote(`📥 已还原 ${r.restored} 个文件 —— 建议重启客户端使全部数据生效`);
         refreshSessions();
       } catch (err) {
-        alert('导入失败：' + err.message);
+        uiAlert('导入失败：' + err.message);
       }
     });
   };
@@ -3944,7 +3996,7 @@ function renderSettingsPage() {
           appendNote('📊 Token 上限已更新');
           drawUsage();
         } catch (e) {
-          alert('保存失败：' + e.message);
+          uiAlert('保存失败：' + e.message);
         }
       };
     } catch (e) {
@@ -3964,7 +4016,7 @@ function renderSettingsPage() {
     try {
       await api('/api/settings', { method: 'POST', body: JSON.stringify({ preferences: prefBody.querySelector('#prefText').value }) });
       appendNote('🧭 全局偏好已保存（下一个回合起生效）');
-    } catch (e) { alert('保存失败：' + e.message); }
+    } catch (e) { uiAlert('保存失败：' + e.message); }
   };
 
   // ---- 全局审批规则 ----
@@ -3986,7 +4038,7 @@ function renderSettingsPage() {
       arBody.appendChild(row);
       row.querySelector('[data-revoke]').onclick = async () => {
         if (!(await uiConfirm(`撤销工具「${t}」的全局放行规则？之后该工具会重新弹审批卡。`, { title: '撤销规则', okText: '撤销' }))) return;
-        api('/api/approval-rules/revoke', { method: 'POST', body: JSON.stringify({ tool: t }) }).then(drawRules).catch((e) => alert(e.message));
+        api('/api/approval-rules/revoke', { method: 'POST', body: JSON.stringify({ tool: t }) }).then(drawRules).catch((e) => uiAlert(e.message));
       };
     }
   };
@@ -4057,13 +4109,13 @@ function renderSettingsPage() {
   };
   drawKb();
   kbCard.querySelector('#kbIngest').onclick = async () => {
-    const p = prompt('输入文档路径（工作区相对路径或绝对路径）：');
+    const p = await uiPrompt('输入文档路径（工作区相对路径或绝对路径）：');
     if (!p || !p.trim()) return;
     try {
       const r = await api('/api/kb/ingest', { method: 'POST', body: JSON.stringify({ path: p.trim() }) });
       appendNote(`📚 已导入「${r.doc.name}」：${r.doc.chunkCount} 个片段`);
       drawKb();
-    } catch (e) { alert('导入失败：' + e.message); }
+    } catch (e) { uiAlert('导入失败：' + e.message); }
   };
 
   // ---- 技能包 ----
@@ -4093,26 +4145,26 @@ function renderSettingsPage() {
   };
   drawSkills();
   skCard.querySelector('#skImport').onclick = async () => {
-    const p = prompt('技能包 JSON 文件路径（{name, desc, prompt, tools?}）：');
+    const p = await uiPrompt('技能包 JSON 文件路径（{name, desc, prompt, tools?}）：');
     if (!p || !p.trim()) return;
     try {
       const r = await api('/api/skills', { method: 'POST', body: JSON.stringify({ path: p.trim() }) });
       appendNote(`🧩 技能「${r.skill.name}」已导入（默认停用，请开启）`);
       drawSkills();
-    } catch (e) { alert('导入失败：' + e.message); }
+    } catch (e) { uiAlert('导入失败：' + e.message); }
   };
   skCard.querySelector('#skNew').onclick = async () => {
-    const name = prompt('技能名称：');
+    const name = await uiPrompt('技能名称：');
     if (!name || !name.trim()) return;
-    const desc = prompt('一句话描述（可选）：') || '';
-    const promptTxt = prompt('追加给 agent 的系统提示：');
+    const desc = (await uiPrompt('一句话描述（可选）：')) || '';
+    const promptTxt = await uiPrompt('追加给 agent 的系统提示：', { multiline: true });
     if (!promptTxt || !promptTxt.trim()) return;
-    const tools = prompt('工具白名单（逗号分隔，留空 = 不限制）：', '') || '';
+    const tools = (await uiPrompt('工具白名单（逗号分隔，留空 = 不限制）：')) || '';
     try {
       await api('/api/skills', { method: 'POST', body: JSON.stringify({ name: name.trim(), desc: desc.trim(), prompt: promptTxt.trim(), tools: tools.trim() ? tools.split(',').map((x) => x.trim()).filter(Boolean) : null }) });
       appendNote(`🧩 技能「${name.trim()}」已创建`);
       drawSkills();
-    } catch (e) { alert('创建失败：' + e.message); }
+    } catch (e) { uiAlert('创建失败：' + e.message); }
   };
 
   // ---- 局域网远程访问 ----
@@ -4126,7 +4178,7 @@ function renderSettingsPage() {
     try {
       await api('/api/settings', { method: 'POST', body: JSON.stringify({ remote: e.target.checked }) });
       appendNote(e.target.checked ? '📡 局域网访问已开启 —— 重启客户端后生效' : '📡 局域网访问已关闭 —— 重启客户端后生效');
-    } catch (err) { alert('保存失败：' + err.message); e.target.checked = !e.target.checked; }
+    } catch (err) { uiAlert('保存失败：' + err.message); e.target.checked = !e.target.checked; }
   };
 
   const jobCard = pageCard('定时任务', '一次性 / 每天定时触发会话回合（后台静默执行，完成后通知）',
@@ -4150,7 +4202,7 @@ function renderSettingsPage() {
         `<button class="pbtn" data-run>运行</button><button class="pbtn danger" data-del>删除</button></span>`;
       jobBody.appendChild(row);
       row.querySelector('[data-en]').onchange = (e) => api(`/api/jobs/${j.id}/${e.target.checked ? 'enable' : 'disable'}`, { method: 'POST' }).then(drawJobs).catch(() => {});
-      row.querySelector('[data-run]').onclick = () => api(`/api/jobs/${j.id}/run`, { method: 'POST' }).then(() => appendNote(`⏰ 任务「${j.name}」已派发执行`)).catch((er) => alert(er.message));
+      row.querySelector('[data-run]').onclick = () => api(`/api/jobs/${j.id}/run`, { method: 'POST' }).then(() => appendNote(`⏰ 任务「${j.name}」已派发执行`)).catch((er) => uiAlert(er.message));
       row.querySelector('[data-del]').onclick = () => api(`/api/jobs/${j.id}`, { method: 'DELETE' }).then(drawJobs).catch(() => {});
     }
   };
@@ -4177,12 +4229,12 @@ function renderSettingsPage() {
     form.querySelector('#jbSave').onclick = async () => {
       const name = form.querySelector('#jbName').value.trim();
       const prompt = form.querySelector('#jbPrompt').value.trim();
-      if (!name || !prompt) { alert('名称与提示词必填'); return; }
+      if (!name || !prompt) { uiAlert('名称与提示词必填'); return; }
       const type = form.querySelector('#jbType').value;
       const body = { name, prompt, type };
       if (type === 'once') {
         const at = form.querySelector('#jbAt').value;
-        if (!at) { alert('请选择执行时间'); return; }
+        if (!at) { uiAlert('请选择执行时间'); return; }
         body.at = at.replace('T', ' ');
       } else {
         body.time = form.querySelector('#jbTime').value || '09:00';
@@ -4192,7 +4244,7 @@ function renderSettingsPage() {
         form.remove();
         appendNote(`⏰ 定时任务「${name}」已创建`);
         drawJobs();
-      } catch (e) { alert('创建失败：' + e.message); }
+      } catch (e) { uiAlert('创建失败：' + e.message); }
     };
   };
 
@@ -4283,7 +4335,7 @@ function renderSettingsPage() {
     f.querySelector('#tfSave').onclick = () => {
       const name = f.querySelector('#tfName').value.trim();
       const text = f.querySelector('#tfText').value;
-      if (!name || !text.trim()) { alert('名称与内容都不能为空'); return; }
+      if (!name || !text.trim()) { uiAlert('名称与内容都不能为空'); return; }
       const list = loadTemplates();
       if (editing) {
         const i = list.findIndex((x) => x.id === editing.id);
@@ -4346,7 +4398,7 @@ function renderSettingsPage() {
       el.textContent = '已保存 ✓';
       setTimeout(() => { el.textContent = '保存设置'; }, 1500);
     } catch (e) {
-      alert('保存失败：' + e.message);
+      uiAlert('保存失败：' + e.message);
     }
   };
   stream.appendChild(visionCard);
@@ -4379,7 +4431,7 @@ async function renderFeedbackPage() {
       tx.value = '';
       renderFeedbackPage();
     } catch (e) {
-      alert('提交失败：' + e.message);
+      uiAlert('提交失败：' + e.message);
     }
   };
   form.querySelector('#fbSend').onclick = sendFb;
@@ -4987,7 +5039,7 @@ function renderFlowsPage(listWrap) {
 
   listWrap.querySelector('#wfRun').onclick = async () => {
     let def;
-    try { def = JSON.parse(jsonTa.value); } catch (e) { alert('JSON 不合法：' + e.message); return; }
+    try { def = JSON.parse(jsonTa.value); } catch (e) { uiAlert('JSON 不合法：' + e.message); return; }
     evBox.innerHTML = '';
     const runBtn = listWrap.querySelector('#wfRun');
     runBtn.disabled = true;

@@ -540,6 +540,15 @@ button.session-item {
   color: #8a8f98; font-size: 10.5px; font-family: var(--mono, Consolas, monospace);
 }
 
+/* uiPrompt / uiAlert 输入框 */
+.modal-input {
+  width: 100%; box-sizing: border-box;
+  background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1);
+  border-radius: 8px; color: var(--text); font: inherit;
+  padding: 9px 12px; outline: none; resize: vertical;
+}
+.modal-input:focus { border-color: var(--accent); }
+
 /* 命令面板 Ctrl+K */
 .cp-list { max-height: 46vh; overflow-y: auto; }
 .cp-item {
