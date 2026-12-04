@@ -148,6 +148,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
     providers: [] as Array<{ name: string; baseUrl: string; model: string }>,
     remote: false,
     preferences: '',
+    autoArchiveDays: null as number | null,
   };
   deps.provider.setVision(deps.vision ?? null);
 
@@ -246,7 +247,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
     await writeFile(
       resolve(dir, 'kernel-settings.json'),
       JSON.stringify(
-        { baseUrl: cfg.baseUrl, model: cfg.model, autoApprove: runtime.autoApprove, mode: runtime.mode, vision: runtime.vision, params: runtime.params, tokenDailyLimit: runtime.tokenDailyLimit, providers: runtime.providers, remote: runtime.remote, preferences: runtime.preferences },
+        { baseUrl: cfg.baseUrl, model: cfg.model, autoApprove: runtime.autoApprove, mode: runtime.mode, vision: runtime.vision, params: runtime.params, tokenDailyLimit: runtime.tokenDailyLimit, providers: runtime.providers, remote: runtime.remote, preferences: runtime.preferences, autoArchiveDays: runtime.autoArchiveDays },
         null,
         2,
       ),
@@ -287,6 +288,24 @@ export function startServer(deps: ServerDeps): Promise<string> {
         },
       });
       jobs.start();
+      // 启动归档：autoArchiveDays > 0 时把 mtime 超过 N 天的未归档会话自动归档
+      if (runtime.autoArchiveDays && runtime.autoArchiveDays > 0) {
+        void (async () => {
+          try {
+            const cutoff = Date.now() - runtime.autoArchiveDays! * 86_400_000;
+            let n = 0;
+            for (const s of await deps.store.list()) {
+              if (!s.archived && s.mtimeMs < cutoff) {
+                await deps.store.setArchived(s.id, true);
+                n += 1;
+              }
+            }
+            if (n) deps.log(`[archive] 已自动归档 ${n} 个超过 ${runtime.autoArchiveDays} 天不活跃的会话`);
+          } catch (err) {
+            deps.log(`[archive] 自动归档失败：${(err as Error).message}`);
+          }
+        })();
+      }
       resolveReady(`http://127.0.0.1:${port}/?token=${token}`);
     });
   });
@@ -326,6 +345,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
           baseUrl: cfg.baseUrl,
           providers: runtime.providers,
           remote: runtime.remote,
+          autoArchiveDays: runtime.autoArchiveDays,
           skills: skills.list().filter((s) => s.enabled).map((s) => s.name),
           mode: runtime.mode,
           autoApprove: runtime.autoApprove,
@@ -399,6 +419,9 @@ export function startServer(deps: ServerDeps): Promise<string> {
         if (typeof body?.remote === 'boolean') runtime.remote = body.remote;
         // 全局偏好（自由文本，每行一条；注入每个回合的系统提示）
         if (typeof body?.preferences === 'string') runtime.preferences = body.preferences.slice(0, 2000);
+        // 会话归档策略：不活跃天数（null = 关闭；>0 时内核启动时自动归档）
+        if (body?.autoArchiveDays === null) runtime.autoArchiveDays = null;
+        else if (typeof body?.autoArchiveDays === 'number' && body.autoArchiveDays > 0) runtime.autoArchiveDays = Math.floor(body.autoArchiveDays);
         // 持久化（apiKey 除外 —— 零落盘）
         await persistSettings().catch(() => {});
         void probeModel(); // 端点/模型可能变了 → 立即重探
@@ -615,6 +638,23 @@ export function startServer(deps: ServerDeps): Promise<string> {
           }
         }
         return ok ? json(res, 200, { ok: true }) : json(res, 404, { error: '审批不存在或已处理' });
+      }
+
+      // ---- 手动归档：把 mtime 超过 days 天的未归档会话归档 ----
+      m = pathname.match(/^\/api\/sessions\/archive-old$/);
+      if (m && req.method === 'POST') {
+        const body = await readJson(req);
+        const days = Math.max(1, Number(body?.days) || 30);
+        let n = 0;
+        const names: string[] = [];
+        for (const s of await deps.store.list()) {
+          if (!s.archived && s.mtimeMs < Date.now() - days * 86_400_000) {
+            await deps.store.setArchived(s.id, true);
+            n += 1;
+            names.push(s.title || s.id);
+          }
+        }
+        return json(res, 200, { ok: true, archived: n, names });
       }
 
       // ---- 全局审批规则管理 ----

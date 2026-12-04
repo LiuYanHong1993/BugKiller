@@ -4032,6 +4032,34 @@ function renderSettingsPage() {
     } catch (e) { uiAlert('保存失败：' + e.message); }
   };
 
+  // ---- 会话归档策略 ----
+  const aaCard = pageCard('会话归档', '把超过 N 天不活跃的会话自动归档（侧栏「显示已归档」可查看，不删数据）');
+  const aaBody = aaCard.querySelector('.pc-body');
+  aaBody.innerHTML =
+    `<div class="form-row" style="display:flex;gap:8px;align-items:center">` +
+    `<label style="flex:1">不活跃阈值（天，留空 = 关闭自动归档）</label>` +
+    `<input id="aaDays" type="number" min="1" step="1" placeholder="关闭" value="${s.autoArchiveDays ?? ''}" style="width:110px" />` +
+    `<button class="pbtn accent" id="aaSave">保存策略</button>` +
+    `<button class="pbtn" id="aaRun">立即归档</button></div>` +
+    `<div class="pc-empty" style="padding:2px">归档不是删除 —— 会话进入「已归档」，点侧栏 🗂 随时找回；策略保存后下次启动客户端时自动执行</div>`;
+  stream.appendChild(aaCard);
+  aaBody.querySelector('#aaSave').onclick = async () => {
+    const v = aaBody.querySelector('#aaDays').value.trim();
+    try {
+      await api('/api/settings', { method: 'POST', body: JSON.stringify({ autoArchiveDays: v ? Number(v) : null }) });
+      appendNote(v ? `🗂 归档策略已保存：超过 ${v} 天不活跃自动归档（下次启动生效）` : '🗂 自动归档已关闭');
+    } catch (e) { uiAlert('保存失败：' + e.message); }
+  };
+  aaBody.querySelector('#aaRun').onclick = async () => {
+    const days = aaBody.querySelector('#aaDays').value.trim() || '30';
+    if (!(await uiConfirm(`立即归档超过 ${days} 天不活跃的会话？`, { title: '立即归档', okText: '归档' }))) return;
+    try {
+      const r = await api('/api/sessions/archive-old', { method: 'POST', body: JSON.stringify({ days: Number(days) }) });
+      appendNote(`🗂 已归档 ${r.archived} 个会话${r.names.length ? '：' + r.names.map((n) => truncate(n, 16)).join('、') : ''}`);
+      refreshSessions();
+    } catch (e) { uiAlert('执行失败：' + e.message); }
+  };
+
   // ---- 全局审批规则 ----
   const arCard = pageCard('审批规则', '勾选「全局总是允许」的工具在此列出：跨会话直接放行，不再弹审批卡', '<button class="pbtn" id="arRefresh">刷新</button>');
   stream.appendChild(arCard);
