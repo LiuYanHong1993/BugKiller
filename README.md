@@ -142,7 +142,7 @@ npm run package             # 产物：dist/agent-platform-<version>.zip
 - [x] **Web 只读仪表盘**：局域网设备访问时的总览页（用量/会话/定时任务/模型健康）
 - [x] **大库性能**：list() mtime 缓存 + 事件轮询增量读（JSONL 只读新增字节，重写自动回退全量）
 
-## Roadmap v0.7（计划中）
+## Roadmap v0.7（✅ 已完成并发布 v0.7.0）
 
 下一阶段候选功能（按价值/成本排序）：
 
