@@ -2510,6 +2510,33 @@ async function renderCtx() {
     `<div class="dim" style="font-size:10.5px">悬停柱体预览该请求的上下文规模。</div>`;
   stream.appendChild(trendBox);
 
+  // ---- 压缩预演（v0.7）：不实际执行，模拟 compactIfNeeded 会怎么做 ----
+  const cpBox = document.createElement('div');
+  cpBox.className = 'ctx-box wide';
+  const events = d.events || [];
+  const msgs = events.filter((e) => ['user', 'assistant', 'tool_call', 'tool_result'].includes(e.type));
+  const estTokE = (e) => Math.ceil(String(e.text ?? e.preview ?? '').length / 2);
+  const totalTok = msgs.reduce((a, e) => a + estTokE(e), 0);
+  const BUDGET = 24000, THRESHOLD = 40, KEEP = 12;
+  const overBudget = totalTok > BUDGET;
+  const overCount = msgs.length > THRESHOLD;
+  let cut = -1;
+  for (let i = msgs.length - KEEP; i >= 0; i--) if (msgs[i].type === 'user') { cut = i; break; }
+  const willCompact = (overBudget || overCount) && cut >= 8;
+  const dropped = cut >= 0 ? msgs.slice(0, cut) : [];
+  const keptTok = totalTok - dropped.reduce((a, e) => a + estTokE(e), 0);
+  cpBox.innerHTML =
+    `<div class="ctx-box-t">压缩预演 <span class="dim">不实际执行 —— 模拟「现在发消息」时 Token 预算压缩（${BUDGET.toLocaleString()} tok 预算 / ${THRESHOLD} 条阈值）会做什么</span></div>` +
+    (msgs.length === 0
+      ? '<div class="pc-empty">（无消息）</div>'
+      : willCompact
+        ? `<div class="prow"><span class="prow-t">触发</span><span class="prow-time">${overBudget ? `超预算（${totalTok.toLocaleString()} > ${BUDGET.toLocaleString()} tok）` : ''}${overBudget && overCount ? ' + ' : ''}${overCount ? `超条数（${msgs.length} > ${THRESHOLD}）` : ''}</span></div>` +
+          `<div class="prow"><span class="prow-t">将压缩</span><span class="prow-time">前 ${cut} 条消息 → 300 字内摘要（保留最近 ${KEEP} 条）</span></div>` +
+          `<div class="prow"><span class="prow-t">将丢弃的内容</span><span class="prow-time" style="text-align:left;white-space:normal">${dropped.slice(-6).reverse().map((e) => `${e.type === 'user' ? '🙋' : e.type === 'assistant' ? '🤖' : '🔧'} ${esc(truncate(String(e.text ?? e.preview ?? ''), 40))}`).join('<br>')}</span></div>` +
+          `<div class="prow"><span class="prow-t">压缩后</span><span class="prow-time">摘要 ~300 字 + 最近 ${msgs.length - cut} 条 ≈ ${keptTok.toLocaleString()} tok（估算）</span></div>`
+        : `<div class="pc-empty">当前不会触发压缩 —— ${msgs.length} 条消息 ≈ ${totalTok.toLocaleString()} tok（预算 ${BUDGET.toLocaleString()}，阈值 ${THRESHOLD} 条）</div>`);
+  stream.appendChild(cpBox);
+
   // ---- 上下文浏览器（每轮请求的组成估算） ----
   const browser = document.createElement('div');
   browser.className = 'ctx-box wide';

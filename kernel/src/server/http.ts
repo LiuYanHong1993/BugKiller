@@ -846,6 +846,10 @@ export function startServer(deps: ServerDeps): Promise<string> {
           currentTokens: systemTok + userTok + asstTok + toolResTok,
           trend,
           compactions: events.filter((e) => e.type === 'compaction').length,
+          // 压缩预演数据：压缩候选消息（类型 + 摘要），供上下文页「压缩预演」客户端模拟
+          events: events
+            .filter((e) => ['user', 'assistant', 'tool_call', 'tool_result'].includes(e.type))
+            .map((e) => ({ type: e.type, text: String(e.text ?? e.preview ?? '').slice(0, 300) })),
         });
       }
 
