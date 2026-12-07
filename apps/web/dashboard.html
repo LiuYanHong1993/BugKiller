@@ -33,8 +33,10 @@
 </div>
 <div class="sec"><h2>最近 7 天用量</h2><div class="bars" id="bars"></div><div style="height:16px"></div></div>
 <div class="sec"><h2>待审批</h2><div id="approvals"><div class="row">加载中…</div></div></div>
+<div class="sec"><h2>定时任务（可启停/运行）</h2><div id="jobs"><div class="row">加载中…</div></div></div>
 <div class="sec"><h2>会话（最近 8 个）</h2><div id="sessions"><div class="row">加载中…</div></div></div>
-<div class="footer">只读视图 · 数据每 15 秒刷新 · BugKiller 本地内核</div>
+<div class="footer">仪表盘 · 数据每 15 秒刷新 · 写操作仅限任务启停（token 鉴权） · BugKiller 本地内核</div>
+<style>.op{color:#4f8ef7;text-decoration:none;font-size:12px;margin-left:8px}.op:hover{text-decoration:underline}</style>
 <script>
 const H = () => ({ authorization: 'Bearer ' + new URLSearchParams(location.search).get('token') });
 const get = (p) => fetch(p, { headers: H() }).then((r) => r.json());
@@ -65,9 +67,24 @@ async function refresh() {
     document.getElementById('approvals').innerHTML = apList.length
       ? apList.map((p) => `<div class="row">⚠ ${String(p.action || p.tool || '')} <span class="dim">${String(p.detail || '').slice(0, 80)}</span></div>`).join('')
       : '<div class="row">无待审批 ✓</div>';
-    // 会话
+    // 会话（含主界面跳转）
+    const token = new URLSearchParams(location.search).get('token');
     document.getElementById('sessions').innerHTML = live.slice(0, 8).map((s) =>
-      `<div class="row">${String(s.title || s.id).slice(0, 40)} <span class="dim">${s.archived ? '' : ''}${new Date(s.ts || Date.now()).toLocaleDateString()}</span></div>`).join('') || '<div class="row">无会话</div>';
+      `<div class="row">${String(s.title || s.id).slice(0, 40)} <span class="dim">${new Date(s.ts || Date.now()).toLocaleDateString()}</span>` +
+      ` <a class="op" href="/?token=${encodeURIComponent(token)}">在主界面打开 ↗</a></div>`).join('') || '<div class="row">无会话</div>';
+    // 定时任务（启停 + 立即运行）
+    const jl = jobs.jobs || [];
+    document.getElementById('jobs').innerHTML = jl.length
+      ? jl.map((j) => `<div class="row">${j.enabled ? '🟢' : '⚪'} ${String(j.name).slice(0, 26)} <span class="dim">${j.type === 'daily' ? '每天 ' + (j.time || '') : '一次性'}</span>` +
+        ` <a class="op" href="javascript:void 0" data-act="${j.enabled ? 'disable' : 'enable'}" data-id="${j.id}">${j.enabled ? '停用' : '启用'}</a>` +
+        (j.enabled ? ` <a class="op" href="javascript:void 0" data-act="run" data-id="${j.id}">运行</a>` : '') + `</div>`).join('')
+      : '<div class="row">无定时任务</div>';
+    for (const a of document.querySelectorAll('#jobs .op')) {
+      a.onclick = async () => {
+        await fetch(`/api/jobs/${a.dataset.id}/${a.dataset.act}`, { method: 'POST', headers: H() });
+        refresh();
+      };
+    }
   } catch (e) {
     document.getElementById('dot').className = 'bad';
   }
