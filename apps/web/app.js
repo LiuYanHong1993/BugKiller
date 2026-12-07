@@ -3767,7 +3767,7 @@ function renderSettingsPage() {
 
   // MCP 连接器管理
   const mcpCard = pageCard('MCP 连接器', '增删 / 启停外部工具服务器；保存后重启客户端生效',
-    '<button class="pbtn accent" id="mcpAdd">＋ 添加连接器</button><button class="pbtn" id="mcpSave">保存配置</button>');
+    '<button class="pbtn accent" id="mcpAdd">＋ 添加连接器</button><button class="pbtn" id="mcpTpl">🧩 扩展包</button><button class="pbtn" id="mcpSave">保存配置</button>');
   const mcpBody = mcpCard.querySelector('.pc-body');
   stream.appendChild(mcpCard);
   let mcpServers = [];
@@ -3818,6 +3818,45 @@ function renderSettingsPage() {
       appendNote(`🔌 MCP 配置已保存（${r.count} 个连接器）—— 重启客户端后生效`);
     } catch (e) {
       uiAlert('保存失败：' + e.message);
+    }
+  };
+  // ---- 扩展包：常用 MCP server 一键启用（模板填入，可修改后保存） ----
+  const MCP_TEMPLATES = [
+    { name: 'filesystem（文件系统）', command: 'npx', args: '-y @modelcontextprotocol/server-filesystem <工作区路径>', argPrompt: '允许访问的目录（默认 = 当前工作区）：', argDefault: '.' },
+    { name: 'git（仓库操作）', command: 'uvx', args: 'mcp-server-git --repository <仓库路径>', argPrompt: 'Git 仓库路径：', argDefault: '.', needUv: true },
+    { name: 'fetch（网页抓取）', command: 'uvx', args: 'mcp-server-fetch', argPrompt: null },
+    { name: 'memory（官方记忆服务）', command: 'npx', args: '-y @modelcontextprotocol/server-memory', argPrompt: null },
+  ];
+  mcpCard.querySelector('#mcpTpl').onclick = async () => {
+    const mask = document.createElement('div');
+    mask.className = 'modal-mask';
+    mask.innerHTML =
+      `<div class="modal-box" style="max-width:460px;width:92%;padding:0;overflow:hidden">` +
+      `<div style="padding:14px 16px 8px;font-weight:700;font-size:13px">🧩 MCP 扩展包（点击填入，保存后重启生效）</div>` +
+      `<div id="mcpTplPick" style="max-height:52vh;overflow-y:auto"></div>` +
+      `<div style="padding:8px 12px 12px;text-align:right"><button class="pbtn" id="mcpTplCancel">取消</button></div></div>`;
+    document.body.appendChild(mask);
+    mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
+    mask.querySelector('#mcpTplCancel').onclick = () => mask.remove();
+    const box = mask.querySelector('#mcpTplPick');
+    for (const t of MCP_TEMPLATES) {
+      const row = document.createElement('div');
+      row.className = 'cp-item';
+      row.innerHTML = `<span>${esc(t.name)}</span><span style="color:var(--muted);font-size:11px">${esc(t.command)}</span>`;
+      row.onclick = async () => {
+        mask.remove();
+        let args = t.args;
+        if (t.argPrompt) {
+          const v = await uiPrompt(t.argPrompt, { value: t.argDefault ?? '' });
+          if (v === null) return;
+          args = t.args.replace('<工作区路径>', v.trim()).replace('<仓库路径>', v.trim());
+        }
+        const shortName = t.name.split('（')[0].toLowerCase();
+        mcpServers.push({ name: shortName, command: t.command, args: args.split(' ').filter(Boolean), enabled: true });
+        drawMcp();
+        appendNote(`🧩 扩展包「${shortName}」已填入 —— 记得点「保存配置」（${t.needUv ? '需要 uv，' : ''}首次运行会联网下载依赖）`);
+      };
+      box.appendChild(row);
     }
   };
 
