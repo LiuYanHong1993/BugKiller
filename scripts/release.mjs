@@ -40,7 +40,7 @@ pkg.version = next;
 writeFileSync(join(repo, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');
 replaceAll('client/client.cs', [[`"${cur}"`, `"${next}"`], [`v${cur}`, `v${next}`]]);
 replaceAll('apps/web/index.html', [[`v${cur}`, `v${next}`]]);
-replaceAll('apps/web/app.js', [[`BugKiller ${cur} · `, `BugKiller ${next} · `], [`BugKiller ${cur}（正式版）`, `BugKiller ${next}（正式版）`]]);
+replaceAll('apps/web/app.js', [[/BugKiller v\d+\.\d+\.\d+ · /g, `BugKiller ${next} · `], [/BugKiller v\d+\.\d+\.\d+（正式版）/g, `BugKiller ${next}（正式版）`]]);
 console.log(`版本字样已替换：client.cs / index.html / app.js / package.json`);
 
 // ---- 2. 测试 ----

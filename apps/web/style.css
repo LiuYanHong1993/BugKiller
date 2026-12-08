@@ -19,6 +19,25 @@
   --mono: "Cascadia Code", Consolas, monospace;
 }
 
+/* 浅色主题（html[data-theme="light"]）——覆盖色板变量；跟随系统由 app.js 控制 data-theme */
+html[data-theme="light"] {
+  --bg: #f5f6f8;
+  --panel: #ffffff;
+  --panel2: #eef0f3;
+  --panel3: #e4e7ec;
+  --line: #d8dbe1;
+  --line-soft: #e6e8ec;
+  --text: #1a1c20;
+  --text-dim: #3d4148;
+  --muted: #7c8089;
+  --ok: #1a9a54;
+  --warn: #b97a1f;
+  --bad: #d04545;
+}
+html[data-theme="light"] ::-webkit-scrollbar-thumb { background: #c4c8cf; border-color: var(--bg); }
+html[data-theme="light"] .md code { background: #e8eaee; color: #1a1c20; }
+html[data-theme="light"] .modal-mask { background: rgba(40, 44, 52, 0.35); }
+
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 

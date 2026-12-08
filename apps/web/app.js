@@ -352,7 +352,7 @@ function renderStatus() {
       ? '<span style="color:#f85149">●</span> '
       : '<span style="color:#3fb950">●</span> '
     : '';
-  sb.innerHTML = dot + `BugKiller v0.6.0 · ${connOn ? '本地内核' : '内核未连接'}`;
+  sb.innerHTML = dot + `BugKiller v0.7.0 · ${connOn ? '本地内核' : '内核未连接'}`;
   if (lastHealth) {
     sb.title =
       `模型 ${lastHealth.model} @ ${lastHealth.baseUrl}\n` +
@@ -1098,6 +1098,30 @@ const THEME_COLORS = [
 function applyTheme(color) {
   if (!color) return;
   document.documentElement.style.setProperty('--accent', color);
+}
+
+// ---- 深色 / 浅色 / 跟随系统 ----
+function themeMode() {
+  try { return localStorage.getItem('myagentThemeMode') || 'dark'; } catch { return 'dark'; }
+}
+
+function applyThemeMode(mode) {
+  const root = document.documentElement;
+  const light = mode === 'light' || (mode === 'auto' && window.matchMedia('(prefers-color-scheme: light)').matches);
+  if (light) root.dataset.theme = 'light';
+  else delete root.dataset.theme;
+}
+
+function setThemeMode(mode) {
+  try { localStorage.setItem('myagentThemeMode', mode); } catch { /* ignore */ }
+  applyThemeMode(mode);
+  if (mode === 'auto') {
+    // 跟随系统：监听系统配色变化
+    if (!window.__themeMedia) {
+      window.__themeMedia = window.matchMedia('(prefers-color-scheme: light)');
+      window.__themeMedia.addEventListener('change', () => applyThemeMode(themeMode()));
+    }
+  }
 }
 
 function saveTheme(color) {
@@ -4486,6 +4510,32 @@ function renderSettingsPage() {
     swatches.appendChild(b);
   }
   tBody.appendChild(swatches);
+  // 明暗模式
+  const modeRow = document.createElement('div');
+  modeRow.className = 'swatches';
+  const mode = themeMode();
+  for (const m of [
+    { k: 'dark', n: '🌙 深色' },
+    { k: 'light', n: '☀️ 浅色' },
+    { k: 'auto', n: '🖥 跟随系统' },
+  ]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'swatch' + (mode === m.k ? ' picked' : '');
+    b.innerHTML = `<span class="dot" style="background:${m.k === 'light' ? '#f5f6f8' : m.k === 'auto' ? 'linear-gradient(90deg,#0d0e10 50%,#f5f6f8 50%)' : '#0d0e10'}"></span><span class="nm">${m.n}</span>`;
+    b.onclick = () => {
+      setThemeMode(m.k);
+      for (const o of modeRow.querySelectorAll('.swatch')) o.classList.toggle('picked', o === b);
+    };
+    modeRow.appendChild(b);
+  }
+  const modeLabel = document.createElement('div');
+  modeLabel.className = 'pc-s';
+  modeLabel.textContent = '明暗模式（立即生效并记住选择）';
+  modeLabel.style.marginTop = '10px';
+  tBody.appendChild(modeLabel);
+  tBody.appendChild(modeRow);
+  applyThemeMode(mode);
   stream.appendChild(themeCard);
   // 视觉（多模态）端点：带图请求自动路由到它
   const visionCard = pageCard('视觉端点（多模态）', '配置后带图请求自动走这里；端点需支持 OpenAI 图片输入（如 llama.cpp + mmproj）');
@@ -4520,7 +4570,7 @@ function renderSettingsPage() {
 
   const about = pageCard('关于', '');
   about.querySelector('.pc-body').innerHTML =
-    `<div class="kv"><span>版本</span><span class="v">BugKiller v0.6.0（正式版）</span></div>` +
+    `<div class="kv"><span>版本</span><span class="v">BugKiller v0.7.0（正式版）</span></div>` +
     `<div class="kv"><span>内核</span><span class="v">Node ${esc(navigator.userAgent.includes('Chrome') ? '22 原生 TS' : '')} · 零 npm 依赖</span></div>` +
     `<div class="kv"><span>工作区</span><span class="v">${esc(s.workspaceRoot || '…')}</span></div>` +
     `<div class="kv"><span>数据</span><span class="v">data/（会话 JSONL · 凭据 DPAPI · 反馈）</span></div>`;
@@ -4689,6 +4739,7 @@ function boot() {
   };
   sendBtn.parentNode.insertBefore(planBtn, sendBtn);
   applyTheme(loadTheme());
+  applyThemeMode(themeMode());
   state.groups = loadGroups();
   state.collapsedGroups = loadSet('myagentGroupsCollapsed');
   $('newSession').onclick = () => newSession(false);
