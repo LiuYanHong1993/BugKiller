@@ -2060,6 +2060,7 @@ async function toggleParamsPanel() {
     `<div class="form-row"><label>temperature（随机性，0–1）</label>` +
     `<div style="display:flex;align-items:center;gap:10px"><input type="range" id="ppTemp" min="0" max="1" step="0.1" value="${effTemp}" style="flex:1" /><b id="ppTempV" style="font-family:var(--mono);min-width:32px">${effTemp}</b></div></div>` +
     `<div class="form-row"><label>max tokens（留空 = 模型默认）</label><input id="ppMax" type="number" min="1" step="128" placeholder="默认" value="${effMax}" /></div>` +
+    `<div class="form-row"><label>上下文窗口 tokens（如 32768 / 131072；影响压缩预算 = 窗口×60%）</label><input id="ppWin" type="number" min="4096" step="4096" placeholder="未设置（默认预算 24,000）" value="${typeof s.contextWindow === 'number' ? s.contextWindow : ''}" /></div>` +
     `<div class="ne-foot" style="display:flex;gap:8px">` +
     `<button class="pbtn" id="ppCancel">取消</button>` +
     (state.sessionId ? `<button class="pbtn" id="ppSaveSession">保存为本会话参数</button>` : '') +
@@ -2091,12 +2092,13 @@ async function toggleParamsPanel() {
   };
   panel.querySelector('#ppSave').onclick = async () => {
     try {
+      const winV = panel.querySelector('#ppWin').value.trim();
       await api('/api/settings', {
         method: 'POST',
-        body: JSON.stringify({ params: readParams() }),
+        body: JSON.stringify({ params: readParams(), contextWindow: winV ? Number(winV) : null }),
       });
       panel.remove();
-      appendNote('🎛 全局模型参数已生效');
+      appendNote('🎛 全局模型参数已生效' + (winV ? `（上下文窗口 ${Number(winV).toLocaleString()} tok，压缩预算 ${(Math.floor(Number(winV) * 0.6)).toLocaleString()}）` : ''));
       loadState();
     } catch (e) {
       uiAlert('保存失败：' + e.message);

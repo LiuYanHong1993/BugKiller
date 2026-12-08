@@ -149,6 +149,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
     remote: false,
     preferences: '',
     autoArchiveDays: null as number | null,
+    contextWindow: null as number | null,
   };
   deps.provider.setVision(deps.vision ?? null);
 
@@ -247,7 +248,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
     await writeFile(
       resolve(dir, 'kernel-settings.json'),
       JSON.stringify(
-        { baseUrl: cfg.baseUrl, model: cfg.model, autoApprove: runtime.autoApprove, mode: runtime.mode, vision: runtime.vision, params: runtime.params, tokenDailyLimit: runtime.tokenDailyLimit, providers: runtime.providers, remote: runtime.remote, preferences: runtime.preferences, autoArchiveDays: runtime.autoArchiveDays },
+        { baseUrl: cfg.baseUrl, model: cfg.model, autoApprove: runtime.autoApprove, mode: runtime.mode, vision: runtime.vision, params: runtime.params, tokenDailyLimit: runtime.tokenDailyLimit, providers: runtime.providers, remote: runtime.remote, preferences: runtime.preferences, autoArchiveDays: runtime.autoArchiveDays, contextWindow: runtime.contextWindow },
         null,
         2,
       ),
@@ -346,6 +347,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
           providers: runtime.providers,
           remote: runtime.remote,
           autoArchiveDays: runtime.autoArchiveDays,
+          contextWindow: runtime.contextWindow,
           skills: skills.list().filter((s) => s.enabled).map((s) => s.name),
           mode: runtime.mode,
           autoApprove: runtime.autoApprove,
@@ -422,6 +424,9 @@ export function startServer(deps: ServerDeps): Promise<string> {
         // 会话归档策略：不活跃天数（null = 关闭；>0 时内核启动时自动归档）
         if (body?.autoArchiveDays === null) runtime.autoArchiveDays = null;
         else if (typeof body?.autoArchiveDays === 'number' && body.autoArchiveDays > 0) runtime.autoArchiveDays = Math.floor(body.autoArchiveDays);
+        // 上下文窗口大小（tokens）：压缩预算按窗口 60% 动态计算
+        if (body?.contextWindow === null) runtime.contextWindow = null;
+        else if (typeof body?.contextWindow === 'number' && body.contextWindow >= 4096) runtime.contextWindow = Math.floor(body.contextWindow);
         // 持久化（apiKey 除外 —— 零落盘）
         await persistSettings().catch(() => {});
         void probeModel(); // 端点/模型可能变了 → 立即重探
@@ -537,6 +542,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
               signal: ac.signal,
               maxHistoryMessages: 40,
               extraSystem: [runtime.preferences.trim(), skills.activePrompt()].filter(Boolean).join('\n\n') || undefined,
+              contextTokenBudget: runtime.contextWindow ? Math.floor(runtime.contextWindow * 0.6) : undefined,
               toolWhitelist: skills.activeWhitelist(),
               temperature: await sessionTemperature(sessionId),
               planMode: body?.planMode === true,
@@ -841,7 +847,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
           toolCalls, toolMs, activeMs,
           modelCalls: events.filter((e) => e.type === 'assistant' && !e.withToolCalls).length,
           model: deps.provider.getConfig().model,
-          window: null, // 端点未报告窗口大小
+          window: runtime.contextWindow, // 设置页配置的上下文窗口（端点未报告）
           composition: { system: systemTok, user: userTok, assistant: asstTok, toolResult: toolResTok },
           currentTokens: systemTok + userTok + asstTok + toolResTok,
           trend,
@@ -1444,6 +1450,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
         sessionId,
         maxHistoryMessages: 40,
         extraSystem: [runtime.preferences.trim(), skills.activePrompt()].filter(Boolean).join('\n\n') || undefined,
+              contextTokenBudget: runtime.contextWindow ? Math.floor(runtime.contextWindow * 0.6) : undefined,
         toolWhitelist: skills.activeWhitelist(),
       });
       json(res, 200, { reply, rounds });
