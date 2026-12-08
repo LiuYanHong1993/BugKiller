@@ -17,6 +17,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -281,7 +282,7 @@ namespace AgentPlatform
 
         // ================= 自动更新检查 =================
 
-        private const string AppVersion = "0.7.0";
+        private const string AppVersion = "0.7.1";
         private const string ReleasesApi = "https://api.github.com/repos/LiuYanHong1993/BugKiller/releases/latest";
 
         public void StartUpdateCheck(bool force)
@@ -665,7 +666,13 @@ namespace AgentPlatform
             NotifyToast.ShowToast("BugKiller 已就绪", "点此打开主窗口", delegate { ShowMain(); });
         }
 
-        public string KernelUrl
+                /// <summary>托盘/外部跳转到指定 URL（主窗口 WebView2 导航）</summary>
+        public void NavigateUrl(string url)
+        {
+            if (_form != null && !_form.IsDisposed) _form.LoadInto(url);
+        }
+
+public string KernelUrl
         {
             get { return _kernelUrl; }
         }
@@ -722,16 +729,133 @@ namespace AgentPlatform
             ContextMenu menu = new ContextMenu();
             MenuItem miOpen = new MenuItem("打开主窗口");
             miOpen.Click += delegate { ShowMain(); };
+            MenuItem miNew = new MenuItem("新建会话");
+            miNew.Click += delegate { ShowMain(); TrayApiCreateSession(); };
+            MenuItem miRecent = new MenuItem("最近会话");
+            MenuItem miDash = new MenuItem("打开仪表盘");
+            miDash.Click += delegate { ShowMain(); TrayApiOpenDashboard(); };
             MenuItem miRestart = new MenuItem("重启内核");
             miRestart.Click += delegate { RestartKernel(); };
             MenuItem miExit = new MenuItem("退出");
             miExit.Click += delegate { ExitApp(); };
             menu.MenuItems.Add(miOpen);
-            menu.MenuItems.Add(miRestart);
+            menu.MenuItems.Add(miNew);
+            menu.MenuItems.Add(miRecent);
+            menu.MenuItems.Add(miDash);
             menu.MenuItems.Add(new MenuItem("-"));
+            menu.MenuItems.Add(miRestart);
             menu.MenuItems.Add(miExit);
             _tray.ContextMenu = menu;
+            // 最近会话子菜单：每次展开时动态填充（GET /api/sessions）
+            miRecent.Popup += delegate
+            {
+                miRecent.MenuItems.Clear();
+                foreach (var s in TrayApiRecentSessions(3))
+                {
+                    var it = new MenuItem(TrayMenuItemText(s.Title));
+                    var url = s.Url;
+                    it.Click += delegate { ShowMain(); NavigateUrl(url); };
+                    miRecent.MenuItems.Add(it);
+                }
+                if (miRecent.MenuItems.Count == 0) miRecent.MenuItems.Add(new MenuItem("（无会话）"));
+            };
             _tray.DoubleClick += delegate { ShowMain(); };
+        }
+
+        private string TrayMenuItemText(string title)
+        {
+            var t = (title ?? "").Replace("&", "&&");
+            return t.Length > 36 ? t.Substring(0, 36) + "…" : t;
+        }
+
+        /// <summary>内核 base（http://127.0.0.1:port）与 token；未就绪返回 null</summary>
+        private string[] KernelEndpoint()
+        {
+            var url = KernelUrl;
+            if (string.IsNullOrEmpty(url)) return null;
+            int q = url.IndexOf('?');
+            if (q <= 0) return null;
+            var token = url.Substring(url.IndexOf("token=") + 6);
+            return new string[] { url.Substring(0, q), token };
+        }
+
+        private string TrayApiGet(string path)
+        {
+            var ep = KernelEndpoint();
+            if (ep == null) return null;
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
+                var req = (HttpWebRequest)WebRequest.Create(ep[0] + path);
+                req.UserAgent = "BugKiller-Client";
+                req.Headers.Add("Authorization", "Bearer " + ep[1]);
+                req.Timeout = 5000;
+                req.Proxy = null;
+                using (var res = (HttpWebResponse)req.GetResponse())
+                using (var sr = new StreamReader(res.GetResponseStream()))
+                    return sr.ReadToEnd();
+            }
+            catch (Exception ex) { Log("[tray] API 失败：" + ex.Message); return null; }
+        }
+
+        private void TrayApiOpenDashboard()
+        {
+            var ep = KernelEndpoint();
+            if (ep == null) return;
+            NavigateUrl(ep[0] + "/dashboard?token=" + ep[1]);
+        }
+
+        /// <summary>托盘「新建会话」：API 创建后直接跳转到该会话</summary>
+        private void TrayApiCreateSession()
+        {
+            var ep = KernelEndpoint();
+            if (ep == null) return;
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
+                var req = (HttpWebRequest)WebRequest.Create(ep[0] + "/api/sessions");
+                req.UserAgent = "BugKiller-Client";
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Headers.Add("Authorization", "Bearer " + ep[1]);
+                req.Timeout = 5000;
+                req.Proxy = null;
+                var bytes = Encoding.UTF8.GetBytes("{\"title\":\"新会话\"}");
+                req.ContentLength = bytes.Length;
+                using (var rs = req.GetRequestStream()) rs.Write(bytes, 0, bytes.Length);
+                using (var res = (HttpWebResponse)req.GetResponse())
+                using (var sr = new StreamReader(res.GetResponseStream()))
+                {
+                    var id = Regex.Match(sr.ReadToEnd(), "\"id\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
+                    if (!string.IsNullOrEmpty(id)) NavigateUrl(ep[0] + "/?token=" + ep[1] + "&session=" + id);
+                }
+            }
+            catch (Exception ex) { Log("[tray] 新建会话失败：" + ex.Message); }
+        }
+
+        /// <summary>最近会话（最多 3 条）：返回 (标题, 跳转 URL) 列表</summary>
+        private List<TrayItem> TrayApiRecentSessions(int n)
+        {
+            var list = new List<TrayItem>();
+            var ep = KernelEndpoint();
+            if (ep == null) return list;
+            var json = TrayApiGet("/api/sessions");
+            if (json == null) return list;
+            try
+            {
+                // 逐条匹配 {"id":"...","title":"..."}（JSON 顺序稳定：id 在前）
+                var rx = new Regex("\\{[^\\{]*?\"id\"\\s*:\\s*\"([^\"]+)\"[^\\}]*?\"title\"\\s*:\\s*\"([^\"]*)\"", RegexOptions.Singleline);
+                foreach (Match m2 in rx.Matches(json))
+                {
+                    var id = m2.Groups[1].Value;
+                    var title = Regex.Unescape(m2.Groups[2].Value);
+                    if (string.IsNullOrEmpty(title) || title == "新会话") continue;
+                    list.Add(new TrayItem(title, ep[0] + "/?token=" + ep[1] + "&session=" + id));
+                    if (list.Count >= n) break;
+                }
+            }
+            catch (Exception ex) { Log("[tray] 最近会话解析失败：" + ex.Message); }
+            return list;
         }
 
         public void ShowMain()
@@ -850,6 +974,13 @@ namespace AgentPlatform
     // ================= 主窗口 =================
 
     /// <summary>右下角自绘提示窗（不依赖系统通知设置，4.5 秒自动淡出，不抢焦点）</summary>
+    internal class TrayItem
+    {
+        public string Title;
+        public string Url;
+        public TrayItem(string title, string url) { Title = title; Url = url; }
+    }
+
     internal sealed class NotifyToast : Form
     {
         private readonly System.Windows.Forms.Timer _timer;
@@ -1264,7 +1395,7 @@ namespace AgentPlatform
 
             // 版本徽章（暗色小字，跟在品牌后）
             Label ver = new Label();
-            ver.Text = "正式版 v0.7.0";
+            ver.Text = "正式版 v0.7.1";
             ver.Font = new Font("Segoe UI", 8.5f);
             ver.ForeColor = Color.FromArgb(130, 135, 145);
             ver.AutoSize = true;
@@ -1651,7 +1782,7 @@ namespace AgentPlatform
 
         private static void WriteRegistry(string dest)
         {
-            string version = "0.7.0";
+            string version = "0.7.1";
             try
             {
                 Match m = Regex.Match(

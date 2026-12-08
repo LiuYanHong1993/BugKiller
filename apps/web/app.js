@@ -352,7 +352,7 @@ function renderStatus() {
       ? '<span style="color:#f85149">●</span> '
       : '<span style="color:#3fb950">●</span> '
     : '';
-  sb.innerHTML = dot + `BugKiller v0.7.0 · ${connOn ? '本地内核' : '内核未连接'}`;
+  sb.innerHTML = dot + `BugKiller 0.7.1 · ${connOn ? '本地内核' : '内核未连接'}`;
   if (lastHealth) {
     sb.title =
       `模型 ${lastHealth.model} @ ${lastHealth.baseUrl}\n` +
@@ -4570,7 +4570,7 @@ function renderSettingsPage() {
 
   const about = pageCard('关于', '');
   about.querySelector('.pc-body').innerHTML =
-    `<div class="kv"><span>版本</span><span class="v">BugKiller v0.7.0（正式版）</span></div>` +
+    `<div class="kv"><span>版本</span><span class="v">BugKiller 0.7.1（正式版）</span></div>` +
     `<div class="kv"><span>内核</span><span class="v">Node ${esc(navigator.userAgent.includes('Chrome') ? '22 原生 TS' : '')} · 零 npm 依赖</span></div>` +
     `<div class="kv"><span>工作区</span><span class="v">${esc(s.workspaceRoot || '…')}</span></div>` +
     `<div class="kv"><span>数据</span><span class="v">data/（会话 JSONL · 凭据 DPAPI · 反馈）</span></div>`;
@@ -4983,7 +4983,13 @@ function boot() {
   });
   loadState();
   refreshSessions();
-  showWelcomeStandalone();
+  // URL ?session=<id> 直达会话（托盘「新建会话/最近会话」跳转用）
+  const wantSession = new URLSearchParams(location.search).get('session');
+  if (wantSession) {
+    openSession(wantSession, '', { skipWelcome: true });
+  } else {
+    showWelcomeStandalone();
+  }
   pollHealth();
   setInterval(pollEvents, 900);
   setInterval(refreshSessionsQuiet, 6000);
