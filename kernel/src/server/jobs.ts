@@ -1,4 +1,4 @@
-// 定时任务：cron 简化版（一次性 / 每天 HH:mm），到期自动在会话中触发回合
+// 定时任务：一次性 / 每天 HH:mm / 标准 5 段 cron，到期自动在会话中触发回合
 // 持久化 data/jobs.json；执行 = 内核自调用 /turns（复用整条回合管线：工具/审批/事件/通知）
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -6,9 +6,10 @@ import { resolve, dirname } from 'node:path';
 export interface Job {
   id: string;
   name: string;
-  type: 'once' | 'daily';
+  type: 'once' | 'daily' | 'cron';
   at?: string; // once: ISO 时间或 'YYYY-MM-DD HH:mm'（本地）
   time?: string; // daily: 'HH:mm'（本地）
+  cron?: string; // cron: 标准 5 段（分 时 日 月 周）
   prompt: string;
   sessionMode: 'new' | string; // 'new' = 每次新建会话；否则固定 sessionId
   enabled: boolean;
@@ -40,6 +41,82 @@ function nextDaily(hhmm: string, from = new Date()): Date {
   return d;
 }
 
+// ---- cron 5 段解析（分 时 日 月 周）：支持 * / , - ----
+type FieldSet = { min: number; max: number; values: Set<number> };
+
+function parseField(expr: string, min: number, max: number): FieldSet | null {
+  const values = new Set<number>();
+  for (const term of expr.split(',')) {
+    const t = term.trim();
+    if (!t) return null;
+    let body = t;
+    let step = 1;
+    if (t.startsWith('*/')) {
+      body = '*';
+      step = Number(t.slice(2)) || 0;
+      if (step <= 0) return null;
+    } else if (t.includes('/')) {
+      const [range, s] = t.split('/');
+      body = range;
+      step = Number(s) || 0;
+      if (step <= 0) return null;
+    }
+    let lo = min, hi = max;
+    if (body !== '*') {
+      if (body.includes('-')) {
+        const [a, b] = body.split('-').map(Number);
+        if (isNaN(a) || isNaN(b)) return null;
+        lo = a; hi = b;
+      } else {
+        const n = Number(body);
+        if (isNaN(n)) return null;
+        lo = hi = n;
+      }
+    }
+    if (lo < min || hi > max || lo > hi) return null;
+    for (let v = lo; v <= hi; v += step) values.add(v);
+  }
+  return { min, max, values };
+}
+
+/** 解析 cron 表达式；非法返回 null。dow: 0/7 = 周日 */
+export function parseCron(expr: string): { minute: FieldSet; hour: FieldSet; dom: FieldSet; mon: FieldSet; dow: FieldSet } | null {
+  const parts = String(expr ?? '').trim().split(/\s+/);
+  if (parts.length !== 5) return null;
+  const minute = parseField(parts[0]!, 0, 59);
+  const hour = parseField(parts[1]!, 0, 23);
+  const dom = parseField(parts[2]!, 1, 31);
+  const mon = parseField(parts[3]!, 1, 12);
+  let dow = parseField(parts[4]!, 0, 7);
+  if (dow?.values.has(7)) {
+    dow.values.delete(7);
+    dow.values.add(0);
+  }
+  if (!minute || !hour || !dom || !mon || !dow) return null;
+  return { minute, hour, dom, mon, dow };
+}
+
+/** cron 下次触发时间（从 from 的下一分钟开始逐分钟前向扫描，上限 1 年） */
+export function cronNext(expr: string, from = new Date()): Date | null {
+  const f = parseCron(expr);
+  if (!f) return null;
+  const d = new Date(from);
+  d.setSeconds(0, 0);
+  d.setMinutes(d.getMinutes() + 1);
+  const limit = from.getTime() + 366 * 86_400_000;
+  while (d.getTime() <= limit) {
+    if (f.mon.values.has(d.getMonth() + 1) &&
+        f.dom.values.has(d.getDate()) &&
+        f.dow.values.has(d.getDay()) &&
+        f.hour.values.has(d.getHours()) &&
+        f.minute.values.has(d.getMinutes())) {
+      return new Date(d);
+    }
+    d.setMinutes(d.getMinutes() + 1);
+  }
+  return null;
+}
+
 /** 任务的下次执行时间（毫秒）；不可调度返回 null */
 export function nextRunAt(job: Job): number | null {
   if (!job.enabled) return null;
@@ -49,6 +126,7 @@ export function nextRunAt(job: Job): number | null {
     // 已过期的一次性任务：保存后 5 分钟内仍补跑一次，否则不再调度
     return t.getTime() > Date.now() - 5 * 60_000 ? t.getTime() : null;
   }
+  if (job.type === 'cron') return job.cron ? cronNext(job.cron)?.getTime() ?? null : null;
   return nextDaily(job.time || '09:00').getTime();
 }
 
@@ -80,9 +158,10 @@ export class JobStore {
     const job: Job = {
       id: `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       name: String(j.name ?? '未命名任务').slice(0, 60),
-      type: j.type === 'daily' ? 'daily' : 'once',
+      type: j.type === 'cron' ? 'cron' : j.type === 'daily' ? 'daily' : 'once',
       at: j.at,
       time: j.time,
+      cron: typeof j.cron === 'string' ? j.cron.trim() : undefined,
       prompt: String(j.prompt ?? '').slice(0, 4000),
       sessionMode: j.sessionMode && j.sessionMode !== 'new' ? String(j.sessionMode) : 'new',
       enabled: j.enabled !== false,

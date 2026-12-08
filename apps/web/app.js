@@ -4302,7 +4302,7 @@ function renderSettingsPage() {
     for (const j of jobs) {
       const row = document.createElement('div');
       row.className = 'prow';
-      const sched = j.type === 'daily' ? `每天 ${j.time || '09:00'}` : `一次性 ${j.at || ''}`;
+      const sched = j.type === 'daily' ? `每天 ${j.time || '09:00'}` : j.type === 'cron' ? `cron ${j.cron || ''}` : `一次性 ${j.at || ''}`;
       const last = j.lastRun ? `${j.lastStatus === 'fail' ? '❌' : '✅'} ${new Date(j.lastRun).toLocaleString()}` : '未运行';
       row.innerHTML =
         `<span class="prow-t">${j.enabled ? '' : '<span class="dim">（停用）</span>'}${esc(j.name)} <span class="dim">${esc(sched)}</span></span>` +
@@ -4324,15 +4324,17 @@ function renderSettingsPage() {
     form.style.padding = '10px';
     form.innerHTML =
       `<div class="form-row"><label>任务名称</label><input id="jbName" placeholder="如 每日站会摘要" /></div>` +
-      `<div class="form-row"><label>类型</label><select id="jbType"><option value="once">一次性（指定时间）</option><option value="daily">每天（指定时刻）</option></select></div>` +
+      `<div class="form-row"><label>类型</label><select id="jbType"><option value="once">一次性（指定时间）</option><option value="daily">每天（指定时刻）</option><option value="cron">cron 表达式（高级）</option></select></div>` +
       `<div class="form-row" id="jbAtRow"><label>执行时间</label><input id="jbAt" type="datetime-local" /></div>` +
       `<div class="form-row" id="jbTimeRow" style="display:none"><label>每天时刻</label><input id="jbTime" type="time" value="09:00" /></div>` +
+      `<div class="form-row" id="jbCronRow" style="display:none"><label>cron 表达式（分 时 日 月 周）</label><input id="jbCron" placeholder="*/30 * * * *（每 30 分钟）" /></div>` +
       `<div class="form-row"><label>发送给 agent 的提示词</label><textarea id="jbPrompt" rows="3" placeholder="如：总结工作区里今天的改动，输出要点列表"></textarea></div>` +
       `<div class="ne-foot" style="display:flex;gap:8px"><button class="pbtn accent" id="jbSave">创建</button><button class="pbtn" id="jbCancel">取消</button></div>`;
     jobBody.insertBefore(form, jobBody.firstChild);
     form.querySelector('#jbType').onchange = (e) => {
       form.querySelector('#jbAtRow').style.display = e.target.value === 'once' ? '' : 'none';
       form.querySelector('#jbTimeRow').style.display = e.target.value === 'daily' ? '' : 'none';
+      form.querySelector('#jbCronRow').style.display = e.target.value === 'cron' ? '' : 'none';
     };
     form.querySelector('#jbCancel').onclick = () => form.remove();
     form.querySelector('#jbSave').onclick = async () => {
@@ -4345,6 +4347,10 @@ function renderSettingsPage() {
         const at = form.querySelector('#jbAt').value;
         if (!at) { uiAlert('请选择执行时间'); return; }
         body.at = at.replace('T', ' ');
+      } else if (type === 'cron') {
+        const cron = form.querySelector('#jbCron').value.trim();
+        if (!cron) { uiAlert('请填写 cron 表达式'); return; }
+        body.cron = cron;
       } else {
         body.time = form.querySelector('#jbTime').value || '09:00';
       }
