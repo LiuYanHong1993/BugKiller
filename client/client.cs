@@ -1609,9 +1609,10 @@ public string KernelUrl
                     {
                         string json = e2.WebMessageAsJson;
                         // 主题切换：原生标题栏跟随 Web 明暗模式
-                        if (json != null && json.IndexOf("\"type\":\"theme\"", StringComparison.Ordinal) >= 0)
+                        // 注意：WebMessageAsJson 是转义后的 JSON（引号为 \"），匹配不能带引号
+                        if (json != null && json.IndexOf("theme", StringComparison.Ordinal) >= 0)
                         {
-                            bool light = json.IndexOf("\"mode\":\"light\"", StringComparison.Ordinal) >= 0;
+                            bool light = json.IndexOf("light", StringComparison.Ordinal) >= 0;
                             var mw = Program.MainWin;
                             if (mw != null && !mw.IsDisposed) mw.BeginInvoke((MethodInvoker)delegate { mw.SetCaptionTheme(light); });
                         }
