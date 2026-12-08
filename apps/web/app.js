@@ -1110,6 +1110,8 @@ function applyThemeMode(mode) {
   const light = mode === 'light' || (mode === 'auto' && window.matchMedia('(prefers-color-scheme: light)').matches);
   if (light) root.dataset.theme = 'light';
   else delete root.dataset.theme;
+  // 原生标题栏跟随（WebView2 宿主通道；浏览器环境静默）
+  postToHost({ type: 'theme', mode: light ? 'light' : 'dark' });
 }
 
 function setThemeMode(mode) {

@@ -31,12 +31,12 @@ namespace AgentPlatform
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
-        /// <summary>窗体暗色标题栏（Win10 20H1+/Win11，DWMWA_USE_IMMERSIVE_DARK_MODE）</summary>
-        internal static void ApplyDarkTitlebar(Form f)
+        /// <summary>窗体标题栏 DWM 深浅色（Win10 20H1+/Win11，DWMWA_USE_IMMERSIVE_DARK_MODE）</summary>
+        internal static void ApplyDarkTitlebar(Form f, bool dark = true)
         {
             try
             {
-                int on = 1;
+                int on = dark ? 1 : 0;
                 if (DwmSetWindowAttribute(f.Handle, 20, ref on, 4) != 0)
                 {
                     DwmSetWindowAttribute(f.Handle, 19, ref on, 4);
@@ -70,6 +70,8 @@ namespace AgentPlatform
         internal static object ActiveWv;
         /// <summary>WebView2 → 宿主的「检查更新」请求标志（MainForm 定时器消费）</summary>
         internal static volatile bool CheckUpdateRequested;
+        /// <summary>主窗体静态引用（WebView2Host 内回调使用）</summary>
+        internal static MainForm MainWin;
 
         /** JS → 宿主消息（会话标题等） */
         internal static Action<string> WebMessageSink;
@@ -182,6 +184,7 @@ namespace AgentPlatform
 
             CreateTray();
             _form = new MainForm(this);
+            Program.MainWin = _form;
             _form.Show();
 
             StartKernel();
@@ -1288,6 +1291,39 @@ public string KernelUrl
             LayoutChrome();
         }
 
+        /// <summary>标题栏配色跟随 Web 主题（浅色/深色）；同步 DWM 深色标志与窗口按钮悬停色</summary>
+        public void SetCaptionTheme(bool light)
+        {
+            try
+            {
+                Color capBg = light ? Color.FromArgb(246, 247, 249) : Color.FromArgb(18, 19, 22);
+                Color txt = light ? Color.FromArgb(26, 28, 32) : Color.FromArgb(220, 224, 232);
+                Color dim = light ? Color.FromArgb(110, 115, 124) : Color.FromArgb(130, 135, 145);
+                Color btnBg = light ? Color.FromArgb(246, 247, 249) : Color.FromArgb(18, 19, 22);
+                Color btnFg = light ? Color.FromArgb(60, 64, 72) : Color.FromArgb(200, 204, 212);
+                Color btnHover = light ? Color.FromArgb(224, 227, 232) : Color.FromArgb(70, 76, 86);
+                if (_caption != null) _caption.BackColor = capBg;
+                if (_brandLabel != null) { _brandLabel.ForeColor = txt; _brandLabel.BackColor = Color.Transparent; }
+                if (_verLabel != null) { _verLabel.ForeColor = dim; _verLabel.BackColor = Color.Transparent; }
+                foreach (Button b in new Button[] { _btnMin, _btnMax })
+                {
+                    if (b == null) continue;
+                    b.BackColor = btnBg; b.ForeColor = btnFg;
+                    b.MouseEnter += delegate { b.BackColor = btnHover; b.ForeColor = txt; };
+                    b.MouseLeave += delegate { b.BackColor = btnBg; b.ForeColor = btnFg; };
+                }
+                if (_btnClose != null)
+                {
+                    _btnClose.BackColor = btnBg; _btnClose.ForeColor = btnFg;
+                    _btnClose.MouseEnter += delegate { _btnClose.BackColor = Color.FromArgb(196, 43, 28); _btnClose.ForeColor = Color.White; };
+                    _btnClose.MouseLeave += delegate { _btnClose.BackColor = btnBg; _btnClose.ForeColor = btnFg; };
+                }
+                // DWM 深色标题栏标志：浅色主题时关闭（attr 20 = IMMERSIVE_DARK_MODE）
+                Program.ApplyDarkTitlebar(this, !light);
+            }
+            catch { }
+        }
+
         private static Button CaptionButton(string txt, bool danger)
         {
             Button b = new Button();
@@ -1572,6 +1608,13 @@ public string KernelUrl
                     try
                     {
                         string json = e2.WebMessageAsJson;
+                        // 主题切换：原生标题栏跟随 Web 明暗模式
+                        if (json != null && json.IndexOf("\"type\":\"theme\"", StringComparison.Ordinal) >= 0)
+                        {
+                            bool light = json.IndexOf("\"mode\":\"light\"", StringComparison.Ordinal) >= 0;
+                            var mw = Program.MainWin;
+                            if (mw != null && !mw.IsDisposed) mw.BeginInvoke((MethodInvoker)delegate { mw.SetCaptionTheme(light); });
+                        }
                         // 手动检查更新（设置页按钮）：通过主窗体控制器触发
                         if (json != null && json.IndexOf("check-update", StringComparison.Ordinal) >= 0)
                         {
