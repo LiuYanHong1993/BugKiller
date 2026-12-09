@@ -1,4 +1,4 @@
-// agent-platform Windows 客户端（原生 WinForms，零外部依赖）
+﻿// agent-platform Windows 客户端（原生 WinForms，零外部依赖）
 //  - 双击即用：未安装 → 一键安装向导（复制载荷 + 写注册表卸载项 + 快捷方式）
 //  - 已安装 → 托盘常驻 + 主窗口（WebView2 内嵌 Web UI；不可用则回退浏览器打开）
 //  - 内核管理：自动探测 Node、拉起 scripts/serve.js、捕获令牌 URL、崩溃自动重启 ×3
@@ -1446,8 +1446,8 @@ public string KernelUrl
             Button btnToggle = new Button();
             btnToggle.Text = "\u258E"; // ▎细竖线（原 "_Column" 在浅色下露出黑色横线）
             btnToggle.Font = new Font("Segoe UI Symbol", 9f);
-            btnToggle.Size = new Size(18, 24);
-            btnToggle.Location = new Point(brand.Right + 6, 5);
+            btnToggle.Size = new Size(16, 22);
+            btnToggle.Location = new Point(ver.Right + 10, 7);
             btnToggle.FlatStyle = FlatStyle.Flat;
             btnToggle.FlatAppearance.BorderSize = 0;
             btnToggle.BackColor = Color.FromArgb(18, 19, 22);

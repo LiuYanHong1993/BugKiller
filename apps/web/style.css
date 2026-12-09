@@ -282,6 +282,7 @@ body {
 /* 侧栏折叠（标题栏 [|] 键 → C# ExecuteScript 切换） */
 #app.no-sidebar { grid-template-columns: 0 1fr; }
 #app.no-sidebar #sidebar { display: none; }
+#app.no-sidebar #main { min-width: 0; }
 
 /* ================= 侧栏 ================= */
 
