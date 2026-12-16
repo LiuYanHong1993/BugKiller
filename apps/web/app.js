@@ -5013,6 +5013,14 @@ function boot() {
   });
   loadState();
   refreshSessions();
+  // 标题栏折叠键（C# ExecuteScript 调用）：切 class 后强制 WebView2 重排（防 grid 列动画导致内容塌缩）
+  window.__toggleSidebar = () => {
+    const app = document.getElementById('app');
+    if (!app) return;
+    app.classList.toggle('no-sidebar');
+    document.documentElement.style.width = window.innerWidth + 'px';
+    requestAnimationFrame(() => { document.documentElement.style.width = ''; window.dispatchEvent(new Event('resize')); });
+  };
   // URL ?session=<id> 直达会话（托盘「新建会话/最近会话」跳转用）
   const wantSession = new URLSearchParams(location.search).get('session');
   if (wantSession) {

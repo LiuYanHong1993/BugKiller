@@ -1463,7 +1463,7 @@ public string KernelUrl
                     if (wv != null && wv.CoreWebView2 != null)
                     {
                         wv.CoreWebView2.ExecuteScriptAsync(
-                            "document.getElementById('app').classList.toggle('no-sidebar');void 0");
+                            "window.__toggleSidebar&&window.__toggleSidebar();void 0");
                     }
                 }
                 catch { }
