@@ -569,6 +569,13 @@ button.session-item {
 }
 .modal-input:focus { border-color: var(--accent); }
 
+/* 消息内图片预览 */
+.msg-img {
+  display: block; max-width: min(420px, 80%); max-height: 320px;
+  margin: 8px 0; border-radius: 10px; border: 1px solid var(--line);
+  cursor: zoom-in; background: var(--panel2);
+}
+
 /* 命令面板 Ctrl+K */
 .cp-list { max-height: 46vh; overflow-y: auto; }
 .cp-item {

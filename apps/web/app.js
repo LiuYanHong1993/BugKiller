@@ -3126,11 +3126,39 @@ function attachAssistantActions(div, getText) {
   div.appendChild(forkBtn);
 }
 
+/** 消息内图片预览（v0.8）：把 assistant 文本里的工作区图片路径替换为内联缩略图 */
+const IMG_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
+function inlineMsgImages(rootEl) {
+  if (!rootEl || !state.sessionId) return;
+  for (const el of rootEl.querySelectorAll('.body.md')) {
+    // 匹配三种形态：裸路径 / 「（附件已存工作区：path）」/ markdown 图片语法的路径部分
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const targets = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (IMG_EXT_RE.test(n.textContent) && /attachments\/|工作区|\.\//.test(n.textContent)) targets.push(n);
+    }
+    for (const node of targets) {
+      const m = String(node.textContent).match(/[\w./\\-]+\.(?:png|jpe?g|gif|webp|bmp|svg)/i);
+      if (!m) continue;
+      const path = m[0].replace(/\\/g, '/');
+      const img = document.createElement('img');
+      img.className = 'msg-img';
+      img.src = `/api/raw?session=${encodeURIComponent(state.sessionId)}&path=${encodeURIComponent(path)}`;
+      img.alt = path;
+      img.loading = 'lazy';
+      img.onclick = () => window.open(img.src, '_blank');
+      node.textContent = node.textContent.replace(new RegExp(`（?附件已存工作区：?${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}）?`), '').trim();
+      node.after(img);
+    }
+  }
+}
+
 function appendMsg(kind, text, ts, meta) {
   const turn = currentTurnEl();
   const div = document.createElement('div');
   div.className = `msg ${kind}`;
   div.innerHTML = `<div class="body md">${md(text)}</div>`;
+  inlineMsgImages(div);
   // 消息级用量标注：本次回复消耗 token 与轮数
   if (kind === 'assistant' && meta) {
     const tok = meta.usage && meta.usage.total_tokens;
@@ -3444,7 +3472,7 @@ async function send() {
   let lastLiveMeta = null; // 最近一条 assistant 事件（含 usage）—— done 时做消息级用量标注
   let renderTimer = null;
   const flushStream = () => {
-    if (streamBody) streamBody.innerHTML = md(streamText);
+    if (streamBody) { streamBody.innerHTML = md(streamText); inlineMsgImages(streamBody); }
   };
   const ensureStreamBlock = () => {
     if (!streamBody) {

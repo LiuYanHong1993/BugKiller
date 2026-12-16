@@ -1207,6 +1207,23 @@ export function startServer(deps: ServerDeps): Promise<string> {
         if (buf.includes(0)) return json(res, 415, { error: '二进制文件不支持预览' });
         return json(res, 200, { path: rel, size: st.size, content: buf.toString('utf8') });
       }
+      // ---- 图片原文（消息内图片预览）：仅图片扩展名 + 8MB 上限，走同一沙箱路径校验 ----
+      if (pathname === '/api/raw' && req.method === 'GET') {
+        const p = url.searchParams.get('path') ?? '';
+        const sid = url.searchParams.get('session') ?? '';
+        const ext = p.toLowerCase().split('.').pop() ?? '';
+        const ctype: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml' };
+        if (!ctype[ext]) return json(res, 415, { error: '仅支持图片文件' });
+        const wsRoot = await getWorkspaceRoot(sid);
+        const { abs } = assertGuardedPath(sandboxPolicy, wsRoot, p);
+        const st = await stat(abs).catch(() => null);
+        if (!st || !st.isFile()) return json(res, 404, { error: '文件不存在' });
+        if (st.size > 8 * 1024 * 1024) return json(res, 413, { error: '图片过大（>8MB）' });
+        const buf = await readFile(abs);
+        res.writeHead(200, { 'content-type': ctype[ext]!, 'cache-control': 'private, max-age=300' });
+        res.end(buf);
+        return;
+      }
       if (pathname === '/api/write' && req.method === 'POST') {
         const body = await readJson(req);
         const p = String(body?.path ?? '');
