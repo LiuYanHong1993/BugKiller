@@ -1490,20 +1490,29 @@ public string KernelUrl
             // 会话标题不再重复显示（用户要求：左侧仅保留一个标题）；通道保留备用
             _capTitle = null;
 
+            // 双击标题栏 = 最大化/还原。注意：MouseDown 里的 WM_NCLBUTTONDOWN 会吞掉
+            // WinForms 的 MouseDoubleClick 事件 → 在 MouseDown 内自行按间隔检测双击
+            DateTime lastCapClick = DateTime.MinValue;
             Action<Control> bindDrag = (c) =>
             {
                 c.MouseDown += delegate(object s, MouseEventArgs e)
                 {
-                    if (e.Button == MouseButtons.Left)
+                    if (e.Button != MouseButtons.Left) return;
+                    var now = DateTime.UtcNow;
+                    if ((now - lastCapClick).TotalMilliseconds < 500)
                     {
-                        Program.ReleaseCapture();
-                        Program.SendMessage(Handle, Program.WM_NCLBUTTONDOWN, (IntPtr)Program.HTCAPTION, IntPtr.Zero);
+                        lastCapClick = DateTime.MinValue;
+                        ToggleMaximize();
+                        return;
                     }
+                    lastCapClick = now;
+                    Program.ReleaseCapture();
+                    Program.SendMessage(Handle, Program.WM_NCLBUTTONDOWN, (IntPtr)Program.HTCAPTION, IntPtr.Zero);
                 };
             };
             bindDrag(cap);
             bindDrag(brand);
-            cap.MouseDoubleClick += delegate { ToggleMaximize(); };
+            bindDrag(_verLabel ?? (Control)brand);
 
             _btnMin = CaptionButton("\uE921", false);   // ─ 最小化
             _btnMax = CaptionButton("\uE923", false);   // ⧉ 双框（对照智作）；最大化后切 \uE922
