@@ -1143,7 +1143,7 @@ function switchView(view) {
   $('composerWrap').style.display = isChat ? 'block' : 'none';
   // 文件浏览器自己管滚动（避免外层双滚动条 + 底部截断）
   for (const b of document.querySelectorAll('.menu-item')) b.classList.toggle('active', b.id === (isChat ? 'newSession' : viewNavId(view)));
-  $('sessTitle').textContent = isChat ? (state.sessionTitle || 'BugKiller') : VIEW_TITLES[view];
+  $('sessTitle').textContent = isChat ? (state.sessionTitle || '') : VIEW_TITLES[view];
   if (!isChat) {
     setSessStatus(false, '');
     $('stream').innerHTML = '';
@@ -4716,7 +4716,7 @@ function fitInput() {
 function showWelcomeStandalone() {
   if (state.sessionId) return;
   state.events = 0;
-  $('sessTitle').textContent = 'BugKiller';
+  $('sessTitle').textContent = '';
   $('stream').innerHTML = '';
   $('send').disabled = false;
   renderWelcome();
