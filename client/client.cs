@@ -1266,6 +1266,16 @@ public string KernelUrl
             int h = ClientSize.Height;
             if (_caption != null) _caption.SetBounds(0, 0, w, CAP_H);
             if (_content != null) _content.SetBounds(0, CAP_H, w, Math.Max(1, h - CAP_H));
+            // WebView2 是 HWND 宿主控件：Dock=Fill 在 DPI 变化后可能失联（控件停留在旧尺寸，右侧露出容器底色）
+            // → 每次布局显式同步其 bounds（冗余 set 是无害的）
+#if WEBVIEW2
+            try
+            {
+                var wv = Program.ActiveWv as Microsoft.Web.WebView2.WinForms.WebView2;
+                if (wv != null && !wv.IsDisposed) wv.SetBounds(0, 0, w, Math.Max(1, h - CAP_H));
+            }
+            catch { }
+#endif
             const int BW = 46;
             if (_btnClose != null) _btnClose.SetBounds(w - BW, 0, BW, CAP_H);
             if (_btnMax != null) _btnMax.SetBounds(w - BW * 2, 0, BW, CAP_H);
