@@ -1457,11 +1457,11 @@ public string KernelUrl
             cap.Controls.Add(ver);
             _verLabel = ver;
 
-            // 侧栏折叠键（对照智作 [|]）：通知 WebView2 折叠侧栏
+            // 侧栏折叠键：MDL2 汉堡图标（与窗口按钮同字体；原 "_Column"/▎ 字形渲染异常）
             Button btnToggle = new Button();
-            btnToggle.Text = "\u258E"; // ▎细竖线（原 "_Column" 在浅色下露出黑色横线）
-            btnToggle.Font = new Font("Segoe UI Symbol", 9f);
-            btnToggle.Size = new Size(16, 22);
+            btnToggle.Text = "\uE700"; // ≡ 汉堡菜单
+            btnToggle.Font = new Font("Segoe MDL2 Assets", 10f);
+            btnToggle.Size = new Size(26, 24);
             btnToggle.Location = new Point(ver.Right + 10, 7);
             btnToggle.FlatStyle = FlatStyle.Flat;
             btnToggle.FlatAppearance.BorderSize = 0;
