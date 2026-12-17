@@ -1285,10 +1285,10 @@ public string KernelUrl
             if (_btnClose != null) _btnClose.SetBounds(w - BW, 0, BW, CAP_H);
             if (_btnMax != null) _btnMax.SetBounds(w - BW * 2, 0, BW, CAP_H);
             if (_btnMin != null) _btnMin.SetBounds(w - BW * 3, 0, BW, CAP_H);
-            // 标题栏内排布：品牌 → 版本（依次排开，互不重叠）
-            if (_brandLabel != null && _verLabel != null)
+            // 标题栏内排布：版本徽章贴左固定（品牌字样已按用户要求删除）
+            if (_verLabel != null)
             {
-                _verLabel.Location = new Point(_brandLabel.Right + 10, 10);
+                _verLabel.Location = new Point(10, 10);
             }
             ClientController.Log("[chrome] content=" + (_content != null ? _content.Bounds.ToString() : "null")
                 + " | dock=" + (_content != null ? _content.Dock.ToString() : "?")
@@ -1437,7 +1437,7 @@ public string KernelUrl
             cap.BackColor = Color.FromArgb(18, 19, 22);
 
             Label brand = new Label();
-            brand.Text = "  BugKiller";
+            brand.Text = ""; // 用户要求：品牌字样删除（标题栏只留版本徽章 + 窗口控制）
             brand.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             brand.ForeColor = Color.FromArgb(220, 224, 232);
             brand.AutoSize = true;
@@ -1446,13 +1446,13 @@ public string KernelUrl
             cap.Controls.Add(brand);
             _brandLabel = brand;
 
-            // 版本徽章（暗色小字，跟在品牌后）
+            // 版本徽章（暗色小字，贴左）
             Label ver = new Label();
             ver.Text = "正式版 v0.7.1";
             ver.Font = new Font("Segoe UI", 8.5f);
             ver.ForeColor = Color.FromArgb(130, 135, 145);
             ver.AutoSize = true;
-            ver.Location = new Point(126, 10);
+            ver.Location = new Point(10, 10);
             ver.BackColor = Color.Transparent;
             cap.Controls.Add(ver);
             _verLabel = ver;
