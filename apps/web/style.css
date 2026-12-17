@@ -277,11 +277,13 @@ body {
   overflow: hidden;
 }
 
-#app { display: grid; grid-template-columns: 250px 1fr; height: 100vh; transition: grid-template-columns 0.15s ease; }
+#app { display: grid; grid-template-columns: 250px minmax(0, 1fr); height: 100vh; }
 
-/* 侧栏折叠（标题栏 [|] 键 → C# ExecuteScript 切换） */
-#app.no-sidebar { grid-template-columns: 0 1fr; }
-#app.no-sidebar #sidebar { display: none; }
+/* 侧栏折叠（标题栏 [|] 键 → C# 调 __toggleSidebar 切换）
+   注意：不用 display:none + grid 列动画 —— 该组合在 WebView2 里会触发 1fr 轨道塌缩（内容竖排）
+   保守方案：侧栏宽度压到 0 并裁剪，grid 结构保持不变 */
+#app.no-sidebar { grid-template-columns: 0px minmax(0, 1fr); }
+#app.no-sidebar #sidebar { width: 0; min-width: 0; padding: 0; margin: 0; border: none; overflow: hidden; }
 #app.no-sidebar #main { min-width: 0; }
 
 /* ================= 侧栏 ================= */

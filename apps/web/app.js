@@ -5018,12 +5018,7 @@ function boot() {
     const app = document.getElementById('app');
     if (!app) return;
     app.classList.toggle('no-sidebar');
-    document.documentElement.style.width = window.innerWidth + 'px';
-    requestAnimationFrame(() => {
-      document.documentElement.style.width = '';
-      window.dispatchEvent(new Event('resize'));
-      if (window.chrome && chrome.webview) chrome.webview.postMessage(JSON.stringify({ type: 'diag', w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio }));
-    });
+    if (window.chrome && chrome.webview) chrome.webview.postMessage(JSON.stringify({ type: 'diag', w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio }));
   };
   // URL ?session=<id> 直达会话（托盘「新建会话/最近会话」跳转用）
   const wantSession = new URLSearchParams(location.search).get('session');
