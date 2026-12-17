@@ -1272,9 +1272,14 @@ public string KernelUrl
             try
             {
                 var wv = Program.ActiveWv as Microsoft.Web.WebView2.WinForms.WebView2;
-                if (wv != null && !wv.IsDisposed) wv.SetBounds(0, 0, w, Math.Max(1, h - CAP_H));
+                if (wv != null && !wv.IsDisposed)
+                {
+                    wv.SetBounds(0, 0, w, Math.Max(1, h - CAP_H));
+                    ClientController.Log("[chrome] wv.SetBounds -> " + wv.Bounds.ToString()
+                        + " | innerWidth=" + (wv.CoreWebView2 != null ? wv.CoreWebView2.Profile.ToString().Length : -1));
+                }
             }
-            catch { }
+            catch (Exception ex) { ClientController.Log("[chrome] wv sync 失败: " + ex.Message); }
 #endif
             const int BW = 46;
             if (_btnClose != null) _btnClose.SetBounds(w - BW, 0, BW, CAP_H);
@@ -1628,6 +1633,11 @@ public string KernelUrl
                             bool light = json.IndexOf("light", StringComparison.Ordinal) >= 0;
                             var mw = Program.MainWin;
                             if (mw != null && !mw.IsDisposed) mw.BeginInvoke((MethodInvoker)delegate { mw.SetCaptionTheme(light); });
+                        }
+                        // 视口诊断（折叠排障用）
+                        if (json != null && json.IndexOf("diag", StringComparison.Ordinal) >= 0)
+                        {
+                            ClientController.Log("[diag] " + json);
                         }
                         // 手动检查更新（设置页按钮）：通过主窗体控制器触发
                         if (json != null && json.IndexOf("check-update", StringComparison.Ordinal) >= 0)
