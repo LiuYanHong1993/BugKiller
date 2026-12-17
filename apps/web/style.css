@@ -631,7 +631,7 @@ button.session-item {
 .tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
 
 #streamScroll { flex: 1; overflow-y: auto; min-height: 0; }
-#stream { max-width: 1080px; padding: 22px 34px 26px; display: flex; flex-direction: column; gap: 11px; }
+#stream { width: 100%; max-width: 1080px; margin: 0 auto; padding: 22px 34px 26px; display: flex; flex-direction: column; gap: 11px; box-sizing: border-box; }
 
 /* ================= 欢迎屏 ================= */
 
