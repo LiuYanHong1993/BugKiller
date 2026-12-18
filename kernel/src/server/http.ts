@@ -150,6 +150,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
     preferences: '',
     autoArchiveDays: null as number | null,
     contextWindow: null as number | null,
+    stallTimeoutSec: 0 as number,
   };
   deps.provider.setVision(deps.vision ?? null);
 
@@ -248,7 +249,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
     await writeFile(
       resolve(dir, 'kernel-settings.json'),
       JSON.stringify(
-        { baseUrl: cfg.baseUrl, model: cfg.model, autoApprove: runtime.autoApprove, mode: runtime.mode, vision: runtime.vision, params: runtime.params, tokenDailyLimit: runtime.tokenDailyLimit, providers: runtime.providers, remote: runtime.remote, preferences: runtime.preferences, autoArchiveDays: runtime.autoArchiveDays, contextWindow: runtime.contextWindow },
+        { baseUrl: cfg.baseUrl, model: cfg.model, autoApprove: runtime.autoApprove, mode: runtime.mode, vision: runtime.vision, params: runtime.params, tokenDailyLimit: runtime.tokenDailyLimit, providers: runtime.providers, remote: runtime.remote, preferences: runtime.preferences, autoArchiveDays: runtime.autoArchiveDays, contextWindow: runtime.contextWindow, stallTimeoutSec: runtime.stallTimeoutSec },
         null,
         2,
       ),
@@ -392,7 +393,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
           providers: runtime.providers,
           remote: runtime.remote,
           autoArchiveDays: runtime.autoArchiveDays,
-          contextWindow: runtime.contextWindow,
+          contextWindow: runtime.contextWindow, stallTimeoutSec: runtime.stallTimeoutSec,
           skills: skills.list().filter((s) => s.enabled).map((s) => s.name),
           mode: runtime.mode,
           autoApprove: runtime.autoApprove,
@@ -472,6 +473,8 @@ export function startServer(deps: ServerDeps): Promise<string> {
         // 上下文窗口大小（tokens）：压缩预算按窗口 60% 动态计算
         if (body?.contextWindow === null) runtime.contextWindow = null;
         else if (typeof body?.contextWindow === 'number' && body.contextWindow >= 4096) runtime.contextWindow = Math.floor(body.contextWindow);
+        // 回合无输出自动中止（秒；0 = 仅提示不中止）
+        if (typeof body?.stallTimeoutSec === 'number' && body.stallTimeoutSec >= 0) runtime.stallTimeoutSec = Math.floor(body.stallTimeoutSec);
         // 持久化（apiKey 除外 —— 零落盘）
         await persistSettings().catch(() => {});
         void probeModel(); // 端点/模型可能变了 → 立即重探

@@ -2087,6 +2087,7 @@ async function toggleParamsPanel() {
     `<div style="display:flex;align-items:center;gap:10px"><input type="range" id="ppTemp" min="0" max="1" step="0.1" value="${effTemp}" style="flex:1" /><b id="ppTempV" style="font-family:var(--mono);min-width:32px">${effTemp}</b></div></div>` +
     `<div class="form-row"><label>max tokens（留空 = 模型默认）</label><input id="ppMax" type="number" min="1" step="128" placeholder="默认" value="${effMax}" /></div>` +
     `<div class="form-row"><label>上下文窗口 tokens（如 32768 / 131072；影响压缩预算 = 窗口×60%）</label><input id="ppWin" type="number" min="4096" step="4096" placeholder="未设置（默认预算 24,000）" value="${typeof s.contextWindow === 'number' ? s.contextWindow : ''}" /></div>` +
+    `<div class="form-row"><label>回合无输出自动中止（秒；0 = 仅提示不中止）</label><input id="ppStall" type="number" min="0" step="30" placeholder="0（仅提示）" value="${typeof s.stallTimeoutSec === 'number' && s.stallTimeoutSec > 0 ? s.stallTimeoutSec : ''}" /></div>` +
     `<div class="ne-foot" style="display:flex;gap:8px">` +
     `<button class="pbtn" id="ppCancel">取消</button>` +
     (state.sessionId ? `<button class="pbtn" id="ppSaveSession">保存为本会话参数</button>` : '') +
@@ -2119,9 +2120,10 @@ async function toggleParamsPanel() {
   panel.querySelector('#ppSave').onclick = async () => {
     try {
       const winV = panel.querySelector('#ppWin').value.trim();
+      const stallV = panel.querySelector('#ppStall').value.trim();
       await api('/api/settings', {
         method: 'POST',
-        body: JSON.stringify({ params: readParams(), contextWindow: winV ? Number(winV) : null }),
+        body: JSON.stringify({ params: readParams(), contextWindow: winV ? Number(winV) : null, stallTimeoutSec: stallV ? Number(stallV) : 0 }),
       });
       panel.remove();
       appendNote('🎛 全局模型参数已生效' + (winV ? `（上下文窗口 ${Number(winV).toLocaleString()} tok，压缩预算 ${(Math.floor(Number(winV) * 0.6)).toLocaleString()}）` : ''));
@@ -3520,13 +3522,21 @@ async function send() {
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = '';
-    // 无输出看门狗：超过 45 秒没有任何 SSE 事件 → 提示一次（不自动中止，等模型出活或用户手动 ■）
+    // 无输出看门狗：45 秒无任何 SSE 事件提示一次；配置了 stallTimeoutSec 则到时自动中止
     let lastEventAt = Date.now();
     let stallNotified = false;
+    let stallAborted = false;
+    const stallLimit = (Number((state.serverState || {}).stallTimeoutSec) || 0) * 1000;
     const stallWatch = setInterval(() => {
-      if (Date.now() - lastEventAt > 45_000 && !stallNotified) {
+      const idle = Date.now() - lastEventAt;
+      if (idle > 45_000 && !stallNotified) {
         stallNotified = true;
         appendNote('⚠ 回合已 45 秒无任何输出（模型可能卡住）—— 可点 ■ 中止后重试；也可能只是本地模型在长时间推理', true);
+      }
+      if (stallLimit > 45_000 && idle > stallLimit && !stallAborted) {
+        stallAborted = true;
+        try { state.abortCtl?.abort(); } catch { /* ignore */ }
+        appendNote(`⏹ 回合已超过 ${Math.round(stallLimit / 1000)} 秒无任何输出，已自动中止（参数面板可调整或关闭）`, true);
       }
     }, 5000);
     const touchEvent = () => { lastEventAt = Date.now(); if (stallNotified) { stallNotified = false; appendNote('▶ 回合恢复输出'); } };
