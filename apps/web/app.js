@@ -4271,9 +4271,16 @@ function renderSettingsPage() {
       row.innerHTML =
         `<span class="prow-t">${esc(d.name)}</span>` +
         `<span class="prow-time">${(d.size / 1024).toFixed(1)} KB · ${d.chunkCount} 块 · ${new Date(d.indexedAt).toLocaleDateString()}</span>` +
-        `<span class="prow-ops"><button class="pbtn danger" data-del>删除</button></span>`;
+        `<span class="prow-ops"><button class="pbtn" data-rebuild title="源文件更新后重新分块索引">重建</button><button class="pbtn danger" data-del>删除</button></span>`;
       kbBody.appendChild(row);
       row.querySelector('[data-del]').onclick = () => api(`/api/kb/${d.id}`, { method: 'DELETE' }).then(drawKb).catch(() => {});
+      row.querySelector('[data-rebuild]').onclick = async () => {
+        try {
+          const r = await api('/api/kb/ingest', { method: 'POST', body: JSON.stringify({ path: d.path, name: d.name }) });
+          appendNote(`📚 「${r.doc.name}」已重建索引：${r.doc.chunkCount} 块`);
+          drawKb();
+        } catch (e) { uiAlert('重建失败：' + e.message); }
+      };
     }
     if (docs.length) {
       const srch = document.createElement('div');
