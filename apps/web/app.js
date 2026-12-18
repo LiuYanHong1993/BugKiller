@@ -1062,20 +1062,45 @@ async function exportSessionAs(s, format) {
       body = parts.join('\n');
       downloadFile(`${title}.md`, body, 'text/markdown;charset=utf-8');
     } else {
+      // 美化导出（v0.9）：markdown 渲染 + 时间戳 + 工具调用折叠 + 明暗自适应
       const rows = evs.map((e) => {
         const t = String(e.text ?? '').trim();
         const cls = e.type === 'user' ? 'user' : e.type === 'assistant' ? 'asst' : e.type === 'tool_call' ? 'tool' : 'note';
         const label = e.type === 'user' ? '🙋 用户' : e.type === 'assistant' ? '🤖 Agent' : e.type === 'tool_call' ? '🔧 工具调用' : 'ℹ️ 备注';
-        const text = cls === 'tool' ? esc(toolSummary(e)) : esc(t) || '（无文本回复）';
-        return `<div class="m ${cls}"><div class="l">${label}</div><div class="t">${text.replace(/\n/g, '<br>')}</div></div>`;
+        const ts = e.ts ? `<span class="ts">${esc(e.ts.replace('T', ' ').slice(0, 16))}</span>` : '';
+        if (cls === 'tool') {
+          const sum = esc(toolSummary(e));
+          return `<details class="m tool"><summary class="l">${label} ${ts}</summary><div class="t">${sum}</div></details>`;
+        }
+        if (cls === 'note') return `<div class="m note"><div class="t">ℹ️ ${esc(t)}</div></div>`;
+        const html = cls === 'asst' ? md(t) : esc(t).replace(/\n/g, '<br>');
+        return `<div class="m ${cls}"><div class="l">${label} ${ts}</div><div class="t">${html || '（无文本回复）'}</div></div>`;
       }).join('\n');
-      body = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>${esc(s.title || s.id)}</title><style>` +
-        `body{background:#0d0e10;color:#dfe3ea;font:14px/1.7 "Segoe UI",sans-serif;max-width:860px;margin:0 auto;padding:32px 20px}` +
-        `h1{font-size:20px;border-bottom:1px solid #26282e;padding-bottom:10px}.meta{color:#8a8f98;font-size:12px;margin-bottom:24px}` +
+      const asstCount = evs.filter((e) => e.type === 'assistant').length;
+      const tok = evs.reduce((a, e) => a + Number(e.usage?.total_tokens ?? 0), 0);
+      body = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(s.title || s.id)}</title><style>` +
+        `:root{color-scheme:dark light}` +
+        `body{background:#0d0e10;color:#dfe3ea;font:14px/1.7 "Segoe UI",sans-serif;max-width:860px;margin:0 auto;padding:0 20px 40px}` +
+        `.hero{background:linear-gradient(135deg,#1b2a4a,#0d0e10 70%);margin:0 -20px 8px;padding:28px 34px;border-bottom:1px solid #26282e}` +
+        `.hero h1{font-size:20px;margin:0 0 8px;border:0;padding:0}.meta{color:#8a8f98;font-size:12px}` +
+        `.chips{margin-top:10px;display:flex;gap:8px}.chip{background:rgba(79,142,247,.15);color:#9dbdf9;border:1px solid #2c3a5c;border-radius:999px;padding:2px 12px;font-size:11.5px}` +
         `.m{margin:14px 0;padding:12px 16px;border-radius:10px;background:#16181c;border:1px solid #22242a}` +
         `.m.user{background:#1d2330;border-color:#2c3a5c}.m .l{font-size:11px;color:#8a8f98;margin-bottom:6px}` +
-        `.m.tool .t,.m.note .t{color:#9aa3b2;font-size:12.5px;font-family:Consolas,monospace}` +
-        `</style></head><body><h1>${esc(s.title || s.id)}</h1><div class="meta">导出于 ${stamp} · 共 ${evs.length} 条事件</div>${rows}</body></html>`;
+        `.m.tool{background:transparent;border-style:dashed}.m.tool summary{cursor:pointer;color:#8a8f98;font-size:12px}` +
+        `.m.note{background:transparent;border:0;padding:4px 16px}.m.note .t{color:#8a8f98;font-size:12.5px}` +
+        `.ts{float:right;color:#5d636d;font-size:10.5px;font-family:Consolas,monospace}` +
+        `pre{background:#0a0b0d;border:1px solid #22242a;border-radius:8px;padding:10px 12px;overflow-x:auto}` +
+        `code{font-family:Consolas,"Cascadia Code",monospace;font-size:12.5px}` +
+        `table{border-collapse:collapse;width:100%}th,td{border:1px solid #26282e;padding:5px 10px;font-size:12.5px}` +
+        `a{color:#4f8ef7}@media (prefers-color-scheme:light){` +
+        `body{background:#f5f6f8;color:#1a1c20}.hero{background:linear-gradient(135deg,#dbe7fb,#f5f6f8 70%);border-color:#d8dbe1}` +
+        `.meta,.m .l,.ts,.m.note .t{color:#7c8089}.m{background:#fff;border-color:#d8dbe1}.m.user{background:#eef3fc;border-color:#c5d5f2}` +
+        `.m.tool{background:transparent;border-color:#d8dbe1}.chip{background:#e5eeff;color:#2a5cab;border-color:#c5d5f2}` +
+        `pre{background:#eceef1;border-color:#d8dbe1}th,td{border-color:#d8dbe1}}` +
+        `</style></head><body><div class="hero"><h1>${esc(s.title || s.id)}</h1>` +
+        `<div class="meta">导出于 ${stamp}</div>` +
+        `<div class="chips"><span class="chip">${evs.length} 条事件</span><span class="chip">Agent 回复 ${asstCount} 轮</span>${tok ? `<span class="chip">${tok.toLocaleString()} tokens</span>` : ''}</div></div>` +
+        `${rows}</body></html>`;
       downloadFile(`${title}.html`, body, 'text/html;charset=utf-8');
     }
     appendNote(`📤 已导出「${s.title || s.id}」为 ${format.toUpperCase()}（${evs.length} 条事件）`);
