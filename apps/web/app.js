@@ -4809,6 +4809,39 @@ function boot() {
   $('newSession').onclick = () => newSession(false);
   $('send').onclick = () => (state.sending ? abortTurn() : send());
   $('sessionSearch').addEventListener('input', refreshSessions);
+  // 通知中心：模态列表（托盘 toast / 定时任务 / 更新检查的历史聚合）
+  $('notifBtn').onclick = async () => {
+    const mask = document.createElement('div');
+    mask.className = 'modal-mask';
+    const box = document.createElement('div');
+    box.className = 'modal-box';
+    box.style.cssText = 'max-width:520px;width:92%;max-height:70vh;overflow:hidden;display:flex;flex-direction:column';
+    box.innerHTML =
+      `<div class="modal-title" style="display:flex;align-items:center;gap:8px">🔔 通知中心` +
+      `<span style="flex:1"></span><button class="pbtn danger" data-clear style="font-size:11px;padding:3px 10px">清空</button>` +
+      `<button class="pbtn" data-x style="font-size:11px;padding:3px 10px">关闭</button></div>` +
+      `<div data-list style="overflow-y:auto;padding:4px 2px;font-size:12.5px">读取中…</div>`;
+    mask.appendChild(box);
+    document.body.appendChild(mask);
+    const close = () => mask.remove();
+    box.querySelector('[data-x]').onclick = close;
+    mask.onclick = (e) => { if (e.target === mask) close(); };
+    const list = box.querySelector('[data-list]');
+    const load = async () => {
+      try {
+        const d = await api('/api/notifications');
+        list.innerHTML = d.items.length
+          ? d.items.map((n) => `<div style="padding:7px 10px;border-bottom:1px solid var(--line-soft)"><b>${esc(n.title)}</b>${n.body ? `<div style="color:var(--muted);font-size:11.5px">${esc(n.body)}</div>` : ''}<div style="color:var(--muted);font-size:10.5px">${esc((n.ts || '').replace('T', ' ').slice(0, 16))}</div></div>`).join('')
+          : '<div class="pc-empty">暂无通知</div>';
+      } catch (e) { list.innerHTML = `<div class="pc-empty">读取失败：${esc(e.message)}</div>`; }
+    };
+    box.querySelector('[data-clear]').onclick = async () => {
+      if (!(await uiConfirm('清空全部通知历史？', { title: '清空通知', danger: true, okText: '清空' }))) return;
+      try { await api('/api/notifications', { method: 'DELETE' }); } catch { /* ignore */ }
+      load();
+    };
+    load();
+  };
   $('archToggle').onclick = () => { state.showArchived = !state.showArchived; refreshSessions(); };
   $('searchToggle').onclick = () => {
     state.searchOpen = !state.searchOpen;

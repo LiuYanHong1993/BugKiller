@@ -1,6 +1,6 @@
 // 定时任务：一次性 / 每天 HH:mm / 标准 5 段 cron，到期自动在会话中触发回合
 // 持久化 data/jobs.json；执行 = 内核自调用 /turns（复用整条回合管线：工具/审批/事件/通知）
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, appendFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 
 export interface Job {
@@ -202,6 +202,13 @@ export class JobStore {
   private async fire(job: Job): Promise<void> {
     if (this.firing.has(job.id)) return;
     this.firing.add(job.id);
+    const notify = (title: string, body: string, kind: string): void => {
+      try {
+        const f = resolve(this.deps.workspaceRoot, 'data', 'notifications.jsonl');
+        mkdirSync(resolve(f, '..'), { recursive: true });
+        appendFileSync(f, JSON.stringify({ ts: new Date().toISOString(), kind, title, body }) + '\n', 'utf8');
+      } catch { /* 通知记录失败不影响任务 */ }
+    };
     try {
       this.deps.log(`[jobs] 触发「${job.name}」`);
       const sid = await this.deps.runTurn(job);
@@ -212,12 +219,14 @@ export class JobStore {
       this.save();
       if (job.type === 'once') job.enabled = false; // 一次性任务跑完即停用
       this.save();
+      notify(`⏰ 任务「${job.name}」已触发`, `已派发到会话 ${sid}`, 'job');
       this.deps.log(`[jobs] 「${job.name}」已派发 → 会话 ${sid}`);
     } catch (e) {
       job.lastRun = new Date().toISOString();
       job.lastStatus = 'fail';
       job.lastError = (e as Error).message;
       this.save();
+      notify(`⏰ 任务「${job.name}」触发失败`, (e as Error).message.slice(0, 200), 'job-error');
       this.deps.log(`[jobs] 「${job.name}」触发失败: ${(e as Error).message}`);
     } finally {
       this.firing.delete(job.id);

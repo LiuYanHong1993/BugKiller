@@ -109,6 +109,30 @@ namespace AgentPlatform
     internal sealed class ClientController : ApplicationContext
     {
         private const string RegKey = "Software\\AgentPlatform";
+        internal static ClientController _instance;
+        /// <summary>通知中心：toast 落一份到内核通知历史（fire-and-forget）</summary>
+        internal void PostNotification(string title, string body, string kind)
+        {
+            var ep = KernelEndpoint();
+            if (ep == null) return;
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
+                var req = (HttpWebRequest)WebRequest.Create(ep[0] + "/api/notifications");
+                req.UserAgent = "BugKiller-Client";
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Headers.Add("Authorization", "Bearer " + ep[1]);
+                req.Timeout = 3000;
+                req.Proxy = null;
+                var payload = "{\"kind\":\"" + kind + "\",\"title\":\"" + (title ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\"body\":\"" + (body ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}";
+                var bytes = System.Text.Encoding.UTF8.GetBytes(payload);
+                req.ContentLength = bytes.Length;
+                req.GetRequestStream().Write(bytes, 0, bytes.Length);
+                using (var res = (HttpWebResponse)req.GetResponse()) { /* fire-and-forget */ }
+            }
+            catch { /* 通知落盘失败静默 */ }
+        }
         private static readonly Regex UrlRx = new Regex(
             @"http://127\.0\.0\.1:\d+/\?token=[0-9a-fA-F]+", RegexOptions.Compiled);
 
@@ -183,6 +207,7 @@ namespace AgentPlatform
             Log("客户端启动（installDir=" + _installDir + "，node=" + _nodePath + "）");
 
             CreateTray();
+            _instance = this;
             _form = new MainForm(this);
             Program.MainWin = _form;
             _form.Show();
@@ -1100,6 +1125,10 @@ public string KernelUrl
         {
             try
             {
+                // 通知中心：toast 同步落一份到内核通知历史（fire-and-forget，失败静默）
+                // C#5 无 ?. 运算符 → 显式判空
+                var inst = ClientController._instance;
+                if (inst != null) inst.PostNotification(title, text, "toast");
                 NotifyToast toast = new NotifyToast(title, text, clickUrl, onClick);
                 toast.Show();
             }

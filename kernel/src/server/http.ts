@@ -3,7 +3,7 @@
 
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, appendFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve, relative, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { ChatMessage } from '../llm/types.ts';
@@ -1133,6 +1133,34 @@ export function startServer(deps: ServerDeps): Promise<string> {
           today: byDay.get(today) ?? { tokens: 0, calls: 0 },
           limit: typeof runtime.tokenDailyLimit === 'number' ? runtime.tokenDailyLimit : null,
         });
+      }
+
+      // ---- 通知中心（v0.9）：托盘/任务/更新的通知历史（JSONL 追加，侧栏查看） ----
+      const notifyFile = resolve(deps.workspaceRoot, 'data', 'notifications.jsonl');
+      if (pathname === '/api/notifications' && req.method === 'GET') {
+        let text = '';
+        try { text = await readFile(notifyFile, 'utf8'); } catch { /* 空 */ }
+        const all = text.split('\n').filter((l) => l.trim());
+        const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 80));
+        const items = all.slice(-limit).reverse().map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+        return json(res, 200, { items, total: all.length });
+      }
+      if (pathname === '/api/notifications' && req.method === 'POST') {
+        const body = await readJson(req);
+        const rec = {
+          ts: new Date().toISOString(),
+          kind: String(body?.kind ?? 'info'),
+          title: String(body?.title ?? '').slice(0, 120),
+          body: String(body?.body ?? '').slice(0, 500),
+        };
+        if (!rec.title) return json(res, 400, { error: 'title 必填' });
+        mkdirSync(join(notifyFile, '..'), { recursive: true });
+        appendFileSync(notifyFile, JSON.stringify(rec) + '\n', 'utf8');
+        return json(res, 200, { ok: true });
+      }
+      if (pathname === '/api/notifications' && req.method === 'DELETE') {
+        rmSync(notifyFile, { force: true });
+        return json(res, 200, { ok: true });
       }
 
       // ---- 用量报表导出（v0.9）：按 日×会话 聚合 CSV（含 BOM，Excel 直接打开） ----
