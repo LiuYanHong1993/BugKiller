@@ -192,7 +192,7 @@ async function compactIfNeeded(
         {
           role: 'system',
           content:
-            '把以下对话历史压缩成一份不超过 300 字的摘要，保留：用户目标、已做决定、关键结果、重要文件路径、未完成事项。只输出摘要正文。',
+            '把以下对话历史压缩成一份不超过 300 字的摘要，保留：用户目标、已做决定、关键结果、重要文件路径（写/改过哪些文件必须逐条保留）、未完成事项。只输出摘要正文。',
         },
         { role: 'user', content: serialize() },
       ],
@@ -201,7 +201,23 @@ async function compactIfNeeded(
     });
     const summary = (res.choices[0]?.message?.content ?? '').trim();
     if (!summary) return;
-    const text = `【早期对话摘要 · 已压缩 ${dropped.length} 条消息 · 压缩前约 ${totalTok} tok】\n${summary}`;
+    // 确定性产物清单（v0.8 压缩摘要质量）：模型摘要可能丢文件路径，从被压缩内容
+    // 直接提取并作为附加段拼在摘要后——路径是后续回读最关键的上下文，不靠模型记忆
+    const FILE_RE = /[\w\u4e00-\u9fff./\\-]+\.(?:md|txt|json|ya?ml|ts|js|mjs|cjs|py|html|css|csv|log|png|jpe?g|gif|webp|svg)/gi;
+    const files = new Set<string>();
+    for (const m of dropped) {
+      const t = contentToText(m.content);
+      for (const match of t.matchAll(FILE_RE)) {
+        if (match[0].includes('..')) continue; // 路径穿越迹象（如 ../secrets.txt）→ 不入清单
+        const p = match[0].replace(/^[./\\]+/, '');
+        if (p.length > 3 && p.length < 120) files.add(p);
+      }
+      if (files.size >= 40) break;
+    }
+    const fileList = files.size
+      ? `\n\n【被压缩期间涉及的工作区文件】\n${[...files].map((f) => `- ${f}`).join('\n')}`
+      : '';
+    const text = `【早期对话摘要 · 已压缩 ${dropped.length} 条消息 · 压缩前约 ${totalTok} tok】\n${summary}${fileList}`;
     const ev = await deps.store.append(deps.sessionId, 'compaction', { summary: text, covered: cut });
     if (ev && emit) emit('compaction', ev as unknown as Record<string, unknown>);
     history.splice(0, cut, { role: 'user', content: text });
