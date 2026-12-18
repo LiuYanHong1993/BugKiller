@@ -339,6 +339,51 @@ export function startServer(deps: ServerDeps): Promise<string> {
         return json(res, 401, { error: '未授权：令牌缺失或不匹配' });
       }
 
+      // ---- API 自描述：全部路由清单（第三方接入用） ----
+      if (pathname === '/api' && req.method === 'GET') {
+        return json(res, 200, {
+          name: 'BugKiller Kernel API',
+          version: '1.0',
+          auth: '所有请求带 Authorization: Bearer <token>（token 即客户端地址里的 token）',
+          routes: [
+            { method: 'GET', path: '/api/state', desc: '运行状态（模型/端点/权限/偏好/窗口/统计）' },
+            { method: 'GET', path: '/api/sessions', desc: '会话列表（?includeArchived=1 含归档）' },
+            { method: 'POST', path: '/api/sessions', desc: '新建会话 {title?}' },
+            { method: 'GET', path: '/api/sessions/:id/events', desc: '事件流（?since=seq 增量）' },
+            { method: 'DELETE', path: '/api/sessions/:id', desc: '删除会话' },
+            { method: 'POST', path: '/api/sessions/:id/rename', desc: '重命名 {title}' },
+            { method: 'POST', path: '/api/sessions/:id/params', desc: '会话级模型参数 {params|null}' },
+            { method: 'POST', path: '/api/sessions/:id/checkpoint', desc: '检查点回退 {seq}' },
+            { method: 'POST', path: '/api/sessions/:id/fork', desc: '从此消息分叉 {seq?}' },
+            { method: 'POST', path: '/api/sessions/archive-old', desc: '归档超过 {days} 天不活跃的会话' },
+            { method: 'POST', path: '/api/sessions/:id/turns/stream', desc: '触发回合（SSE 流式）{text, planMode?, parts?, attachments?}' },
+            { method: 'GET', path: '/api/context/:id', desc: '上下文分析（计费/趋势/组成/压缩预演数据）' },
+            { method: 'GET', path: '/api/files', desc: '工作区文件清单（?session= 会话工作区）' },
+            { method: 'GET', path: '/api/read', desc: '读文本文件（?path=&session=，≤256KB）' },
+            { method: 'POST', path: '/api/write', desc: '写文本文件 {path, content, session?}' },
+            { method: 'GET', path: '/api/raw', desc: '读图片原文（?path=&session=，仅图片扩展名 ≤8MB）' },
+            { method: 'POST', path: '/api/kb/ingest', desc: '知识库导入 {path}' },
+            { method: 'GET', path: '/api/kb/search', desc: '知识库检索（?q=&session=）' },
+            { method: 'GET', path: '/api/skills', desc: '技能包列表' },
+            { method: 'POST', path: '/api/skills', desc: '导入/创建技能包' },
+            { method: 'GET', path: '/api/jobs', desc: '定时任务列表' },
+            { method: 'POST', path: '/api/jobs', desc: '创建任务 {name, prompt, type: once|daily|cron, at?/time?/cron?}' },
+            { method: 'POST', path: '/api/jobs/:id/enable|disable|run', desc: '任务启停 / 立即运行' },
+            { method: 'GET', path: '/api/mcp', desc: 'MCP 连接器配置' },
+            { method: 'POST', path: '/api/mcp/config', desc: '保存 MCP 配置 {servers}' },
+            { method: 'GET', path: '/api/approvals/pending', desc: '待审批列表' },
+            { method: 'POST', path: '/api/approvals/:id/decide', desc: '审批决策 {approved, rememberTool?, scope?}' },
+            { method: 'GET', path: '/api/approval-rules', desc: '全局审批规则' },
+            { method: 'POST', path: '/api/approval-rules/revoke', desc: '撤销规则 {tool}' },
+            { method: 'POST', path: '/api/settings', desc: '更新设置（mode/autoApprove/preferences/contextWindow/autoArchiveDays…）' },
+            { method: 'GET', path: '/api/usage', desc: 'Token 用量（今日 + 近 7 天）' },
+            { method: 'GET', path: '/api/health/model', desc: '模型端点健康（延迟/最近错误）' },
+            { method: 'GET', path: '/api/memory', desc: '长期记忆列表' },
+            { method: 'GET', path: '/dashboard', desc: 'Web 仪表盘（?token=）' },
+          ],
+        });
+      }
+
       if (pathname === '/api/state' && req.method === 'GET') {
         const cfg = deps.provider.getConfig();
         return json(res, 200, {
