@@ -5400,17 +5400,81 @@ function renderFlowsPage(listWrap) {
 
   const loadWfRuns = async () => {
     const runsBox = listWrap.querySelector('#wfRuns');
+    const picked = new Set();
     try {
       const d = await api('/api/workflow/runs');
-      runsBox.innerHTML = d.runs.length ? '' : '<div class="pc-empty">还没有运行记录</div>';
+      const bar = document.createElement('div');
+      bar.className = 'log-bar';
+      bar.style.marginBottom = '6px';
+      bar.innerHTML = `<button class="pbtn" id="wfCompare" disabled>⇄ 对比选中运行（选 2 条）</button>`;
+      runsBox.innerHTML = '';
+      runsBox.appendChild(bar);
+      const cmpBtn = bar.querySelector('#wfCompare');
+      const syncBtn = () => { cmpBtn.disabled = picked.size !== 2; cmpBtn.textContent = picked.size === 2 ? '⇄ 对比选中运行' : `⇄ 对比选中运行（已选 ${picked.size}/2）`; };
       for (const r of d.runs) {
         const row = document.createElement('div');
         row.className = 'prow';
         row.innerHTML =
-          `<span class="prow-t">${r.ok === undefined ? '⏳' : r.ok ? '✓' : '✗'} ${esc(String(r.runId))}${r.name ? ' · ' + esc(String(r.name)) : ''}</span>` +
+          `<label style="display:flex;align-items:center;gap:8px;flex:1;cursor:pointer">` +
+          `<input type="checkbox" data-runid="${esc(String(r.runId))}" ${r.ok === undefined ? 'disabled' : ''} />` +
+          `<span>${r.ok === undefined ? '⏳' : r.ok ? '✓' : '✗'} ${esc(String(r.runId))}${r.name ? ' · ' + esc(String(r.name)) : ''}</span></label>` +
           `<span class="prow-time">${r.durationMs != null ? fmtDur(r.durationMs) : ''}</span>`;
         runsBox.appendChild(row);
+        row.querySelector('input').onchange = (e) => {
+          if (e.target.checked) picked.add(String(r.runId));
+          else picked.delete(String(r.runId));
+          if (picked.size > 2) { // 最多选 2：挤掉最早选的
+            const first = picked.values().next().value;
+            picked.delete(first);
+            const cb = runsBox.querySelector(`input[data-runid="${CSS.escape(first)}"]`);
+            if (cb) cb.checked = false;
+          }
+          syncBtn();
+        };
       }
+      cmpBtn.onclick = async () => {
+        const [a, b] = [...picked];
+        const det = async (id) => {
+          try {
+            const d = await api(`/api/workflow/runs/${id}`);
+            const steps = {};
+            for (const e of d.events || []) {
+              if (e.type === 'step_end') steps[e.stepId] = { ok: e.ok, durationMs: e.durationMs, output: e.output ?? '', error: e.error ?? '' };
+            }
+            return { result: d.result, steps };
+          } catch { return { result: null, steps: {} }; }
+        };
+        const [A, B] = [await det(a), await det(b)];
+        const ra = A.result || {}, rb = B.result || {};
+        const stepIds = [...new Set([...Object.keys(A.steps), ...Object.keys(B.steps)])];
+        const col = (title, res, steps, id) => {
+          const st = steps[id];
+          return `<td style="vertical-align:top;width:50%">` +
+            (st ? `<div style="color:${st.ok ? 'var(--ok)' : 'var(--bad)'}">${st.ok ? '✓' : '✗'} ${fmtDur(st.durationMs)}</div>` : '<div style="color:var(--muted)">（无此步骤）</div>') +
+            (st ? `<div style="margin-top:6px;white-space:pre-wrap;font-size:11.5px;max-height:180px;overflow-y:auto;color:var(--text-dim)">${esc(String(st.output || st.error || '').slice(0, 600))}</div>` : '') +
+            `</td>`;
+        };
+        const mask = document.createElement('div');
+        mask.className = 'modal-mask';
+        const box = document.createElement('div');
+        box.className = 'modal-box';
+        box.style.cssText = 'max-width:860px;width:94%;max-height:80vh;overflow-y:auto';
+        box.innerHTML =
+          `<div class="modal-title" style="display:flex;align-items:center;gap:10px">⇄ 运行对比` +
+          `<span style="flex:1"></span><button class="pbtn" data-x style="font-size:11px;padding:3px 10px">关闭</button></div>` +
+          `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">` +
+          `<div><b>${esc(a)}</b><div class="dim" style="font-size:11.5px">${ra.ok ? '✓ 成功' : '✗ 失败'} · ${ra.durationMs != null ? fmtDur(ra.durationMs) : '?'}</div></div>` +
+          `<div><b>${esc(b)}</b><div class="dim" style="font-size:11.5px">${rb.ok ? '✓ 成功' : '✗ 失败'} · ${rb.durationMs != null ? fmtDur(rb.durationMs) : '?'}</div></div></div>` +
+          `<table style="width:100%;border-collapse:collapse;font-size:12.5px"><tr><th style="text-align:left;padding:6px;border-bottom:1px solid var(--line)">${esc(a)}</th><th style="text-align:left;padding:6px;border-bottom:1px solid var(--line)">${esc(b)}</th></tr>` +
+          stepIds.map((id) => `<tr><td colspan="2" style="padding:6px;border-bottom:1px solid var(--line-soft);font-weight:600;color:var(--accent)">步骤 ${esc(id)}</td></tr>` +
+            `<tr>${col(a, ra, A.steps, id)}${col(b, rb, B.steps, id)}</tr>`).join('') +
+          `</table>`;
+        mask.appendChild(box);
+        document.body.appendChild(mask);
+        box.querySelector('[data-x]').onclick = () => mask.remove();
+        mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
+      };
+      syncBtn();
     } catch {
       runsBox.innerHTML = '<div class="pc-empty">历史读取失败</div>';
     }
