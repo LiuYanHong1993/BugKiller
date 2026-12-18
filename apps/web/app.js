@@ -4120,9 +4120,14 @@ function renderSettingsPage() {
     });
   };
     // Token 用量仪表
-  const usageCard = pageCard('Token 用量', '按日聚合全部会话的模型用量（含思考）');
+  const usageCard = pageCard('Token 用量', '按日聚合全部会话的模型用量（含思考）', '<button class="pbtn" id="usageExport" title="按日×会话聚合导出 CSV（Excel 可直接打开）">⬇ 导出 CSV</button>');
   const uBody = usageCard.querySelector('.pc-body');
   stream.appendChild(usageCard);
+  usageCard.querySelector('#usageExport').onclick = () => {
+    // 带 token 下载（浏览器下载不带 Authorization 头）
+    const tok = new URLSearchParams(location.search).get('token') ?? '';
+    window.open(`/api/usage/export?token=${encodeURIComponent(tok)}`, '_blank');
+  };
   const drawUsage = async () => {
     uBody.innerHTML = '<div class="pc-empty">统计中…</div>';
     try {

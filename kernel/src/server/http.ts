@@ -1135,6 +1135,52 @@ export function startServer(deps: ServerDeps): Promise<string> {
         });
       }
 
+      // ---- 用量报表导出（v0.9）：按 日×会话 聚合 CSV（含 BOM，Excel 直接打开） ----
+      if (pathname === '/api/usage/export' && req.method === 'GET') {
+        const summaries = await deps.store.list().catch(() => []);
+        // csv 字段转义：引号/逗号/换行包裹，防注入（前导 =+- 加前导单引号）
+        const cell = (v: unknown): string => {
+          const s = String(v ?? '');
+          return /^[=+\-@]/.test(s) ? `'${s.replace(/"/g, '""')}'` : `"${s.replace(/"/g, '""')}"`;
+        };
+        const byKey = new Map<string, { title: string; calls: number; prompt: number; completion: number; total: number }>();
+        for (const s of summaries.slice(0, 120)) {
+          let text = '';
+          try { text = await readFile(s.file, 'utf8'); } catch { continue; }
+          for (const l of text.split('\n')) {
+            if (!l.trim()) continue;
+            let e: Record<string, unknown>;
+            try { e = JSON.parse(l) as Record<string, unknown>; } catch { continue; }
+            if (e.type !== 'assistant' || !e.usage) continue;
+            const u = e.usage as Record<string, unknown>;
+            const total = Number(u.total_tokens ?? 0);
+            if (!total || typeof e.ts !== 'string') continue;
+            const day = e.ts.slice(0, 10);
+            const key = `${day}|${s.id}`;
+            const cur = byKey.get(key) ?? { title: s.title || s.id, calls: 0, prompt: 0, completion: 0, total: 0 };
+            cur.calls += 1;
+            cur.prompt += Number(u.prompt_tokens ?? 0);
+            cur.completion += Number(u.completion_tokens ?? 0);
+            cur.total += total;
+            byKey.set(key, cur);
+          }
+        }
+        const rows: string[] = [
+          ['日期', '会话', '模型调用次数', '输入 tokens', '输出 tokens', '总计 tokens'].map(cell).join(','),
+        ];
+        for (const [key, v] of [...byKey.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+          const [day] = key.split('|');
+          rows.push([day, v.title, v.calls, v.prompt, v.completion, v.total].map(cell).join(','));
+        }
+        res.writeHead(200, {
+          'content-type': 'text/csv; charset=utf-8',
+          'content-disposition': `attachment; filename="bugkiller-usage-${new Date().toISOString().slice(0, 10)}.csv"`,
+          'cache-control': 'no-store',
+        });
+        res.end('\ufeff' + rows.join('\r\n'));
+        return;
+      }
+
       // ---- 数据备份与恢复（data/ 核心 + notes/ 打包为单文件 JSON） ----
       const BACKUP_DIRS = ['sessions', 'memory', 'todos', 'attachments'];
       if (pathname === '/api/backup/export' && req.method === 'GET') {
