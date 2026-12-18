@@ -155,7 +155,7 @@ npm run package             # 产物：dist/agent-platform-<version>.zip
 - [x] **MCP 服务器扩展包**：内置 filesystem / git 常用 MCP server 一键启用（声明 isolated 复用进程隔离）
 - [x] **仪表盘交互增强**：只读页增加会话跳转、定时任务启停（token 鉴权下的安全写操作白名单）
 
-## Roadmap v0.8（计划中）
+## Roadmap v0.8（✅ 已完成并发布 v0.8.0）
 
 下一阶段候选功能（按价值/成本排序）：
 
