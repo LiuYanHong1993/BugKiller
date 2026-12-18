@@ -631,7 +631,7 @@ function renderGroups(sessions, searchHits) {
     const body = g.querySelector('.group-body');
     for (const h of contentHits) {
       const s = sessions.find((x) => x.id === h.sessionId);
-      body.appendChild(sessionItem({ ...s, title: `${s.title || s.id} · ${h.snippet.slice(0, 24)}…` }));
+      body.appendChild(sessionItem({ ...s, title: `${s.title || s.id} · ${h.snippet.slice(0, 24)}…`, jumpSeq: h.seq }));
     }
     list.appendChild(g);
   }
@@ -804,7 +804,7 @@ function sessionItem(s) {
       }).catch((err) => uiAlert('删除失败：' + err.message));
       return;
     }
-    openSession(s.id, s.title);
+    openSession(s.id, s.title, { jumpSeq: s.jumpSeq });
   };
   btn.oncontextmenu = (e) => {
     e.preventDefault();
@@ -2357,6 +2357,16 @@ async function openSession(id, title, opts) {
   $('input').focus();
   await pollEvents();
   if (state.events === 0 && !opts.skipWelcome) renderWelcome();
+  // 全文搜索命中跳转：滚动到原消息并高亮闪烁
+  if (opts.jumpSeq) {
+    setTimeout(() => {
+      const el = document.querySelector(`#stream [data-seq="${Number(opts.jumpSeq)}"]`);
+      if (!el) return;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.classList.add('jump-flash');
+      setTimeout(() => el.classList.remove('jump-flash'), 2400);
+    }, 350);
+  }
   refreshSessions();
 }
 
@@ -3160,6 +3170,7 @@ function appendMsg(kind, text, ts, meta) {
   const div = document.createElement('div');
   div.className = `msg ${kind}`;
   div.innerHTML = `<div class="body md">${md(text)}</div>`;
+  if (meta && meta.seq) div.dataset.seq = String(meta.seq); // 全文搜索跳转定位
   inlineMsgImages(div);
   // 消息级用量标注：本次回复消耗 token 与轮数
   if (kind === 'assistant' && meta) {

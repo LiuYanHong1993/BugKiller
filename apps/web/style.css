@@ -578,6 +578,13 @@ button.session-item {
   cursor: zoom-in; background: var(--panel2);
 }
 
+/* 全文搜索跳转高亮 */
+@keyframes jumpFlash {
+  0%, 60% { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); border-radius: 10px; }
+  100% { background: transparent; box-shadow: none; }
+}
+.msg.jump-flash { animation: jumpFlash 2.4s ease; }
+
 /* 命令面板 Ctrl+K */
 .cp-list { max-height: 46vh; overflow-y: auto; }
 .cp-item {
