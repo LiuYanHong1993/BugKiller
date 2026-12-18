@@ -592,6 +592,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
               extraSystem: [runtime.preferences.trim(), skills.activePrompt()].filter(Boolean).join('\n\n') || undefined,
               contextTokenBudget: runtime.contextWindow ? Math.floor(runtime.contextWindow * 0.6) : undefined,
               toolWhitelist: skills.activeWhitelist(),
+              memoryFile: resolve(deps.workspaceRoot, 'data', 'memory', 'memory.jsonl'),
               temperature: await sessionTemperature(sessionId),
               planMode: body?.planMode === true,
               maxTokens: await sessionMaxTokens(sessionId),
@@ -1517,6 +1518,7 @@ export function startServer(deps: ServerDeps): Promise<string> {
         extraSystem: [runtime.preferences.trim(), skills.activePrompt()].filter(Boolean).join('\n\n') || undefined,
               contextTokenBudget: runtime.contextWindow ? Math.floor(runtime.contextWindow * 0.6) : undefined,
         toolWhitelist: skills.activeWhitelist(),
+              memoryFile: resolve(deps.workspaceRoot, 'data', 'memory', 'memory.jsonl'),
       });
       json(res, 200, { reply, rounds });
       void autoTitle(sessionId, text, reply); // 首轮成功后自动生成标题（后台执行）

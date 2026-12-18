@@ -29,6 +29,8 @@ export interface LoopDeps {
   extraSystem?: string;
   /** 技能包工具白名单：提供时回合只暴露名单内的工具 */
   toolWhitelist?: string[] | null;
+  /** 记忆自动沉淀：memory.jsonl 绝对路径（提供即启用，回合后异步判断沉淀） */
+  memoryFile?: string;
 }
 
 export interface TurnResult {
@@ -374,6 +376,7 @@ export async function runTurnStream(
       }
       emit('note', { type: 'note', ts: new Date().toISOString(), text: note });
     }
+    if (!wasAborted) void autoDistill(deps, userText, reply, record, emit);
     return { reply, rounds };
   }
 }
@@ -386,5 +389,48 @@ function summarizeArgs(argsJson: string): string {
     return keys.map((k) => `${k}=${JSON.stringify(a[k]).slice(0, 60)}`).join(', ');
   } catch {
     return argsJson.slice(0, 80);
+  }
+}
+
+/** 记忆自动沉淀（v0.9）：回合完成后异步让模型判断是否有值得长期保存的事实/偏好，
+ *  命中则直接写入 memory.jsonl（tags 带 auto 与会话归属）。失败静默——不影响回合。 */
+async function autoDistill(
+  deps: LoopDeps,
+  userText: string,
+  reply: string,
+  record: (type: Parameters<SessionStore['append']>[1], data: Record<string, unknown>) => Promise<unknown | null>,
+  emit: StreamEmit,
+): Promise<void> {
+  try {
+    if (!deps.memoryFile || !deps.store || reply.trim().length < 40) return;
+    const res = await deps.provider.chat({
+      messages: [
+        {
+          role: 'system',
+          content:
+            '判断这段对话是否包含值得长期记住的用户偏好、重要事实、长期约定或项目决定。若有，输出 JSON 数组 [{"content":"一句话记忆","tags":["标签"]}]（最多 3 条）；没有则输出 []。只输出 JSON。',
+        },
+        { role: 'user', content: `user: ${userText.slice(0, 500)}\nassistant: ${reply.slice(0, 900)}` },
+      ],
+      temperature: 0,
+      maxTokens: 200,
+    });
+    const m = (res.choices[0]?.message?.content ?? '').match(/\[[\s\S]*\]/);
+    if (!m) return;
+    const items = JSON.parse(m[0]) as Array<{ content?: string; tags?: string[] }>;
+    const valid = (Array.isArray(items) ? items : []).filter((x) => x && typeof x.content === 'string' && x.content.trim()).slice(0, 3);
+    if (!valid.length) return;
+    const { appendFile, mkdir } = await import('node:fs/promises');
+    const { dirname } = await import('node:path');
+    await mkdir(dirname(deps.memoryFile), { recursive: true });
+    for (const it of valid) {
+      const rec = { ts: new Date().toISOString(), content: it.content!.trim().slice(0, 300), tags: [...(it.tags ?? []).slice(0, 3), 'auto'] };
+      await appendFile(deps.memoryFile, JSON.stringify(rec) + '\n', 'utf8');
+    }
+    const note = `🧠 已自动沉淀 ${valid.length} 条记忆（设置 → 长期记忆 可查看/编辑）`;
+    const ev = await record('note', { text: note });
+    if (ev) emit('note', ev as unknown as Record<string, unknown>);
+  } catch {
+    /* 沉淀失败静默：不影响回合，也不打扰用户 */
   }
 }
